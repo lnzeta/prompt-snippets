@@ -207,6 +207,15 @@ describe("prepareSubmission", () => {
 		if (!result.ok) expect(result.error).toContain("cannot parse");
 		expect(fs.readFileSync(file, "utf8")).toBe("{ broken");
 	});
+
+	test("skips the store when the prompt has no slash", () => {
+		const file = makeTempFile();
+		fs.writeFileSync(file, "{ broken");
+		expect(prepareSubmission("plain prompt", file)).toEqual({
+			ok: true,
+			prepared: { text: "plain prompt", saved: [], guarded: [], empty: false },
+		});
+	});
 });
 
 describe("runManagement", () => {

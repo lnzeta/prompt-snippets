@@ -246,6 +246,13 @@ export interface PrepareOptions {
 
 /** Strip and persist definitions, then expand snippets in one pass. */
 export function prepareSubmission(raw: string, file: string, options: PrepareOptions = {}): PrepareResult {
+	if (!raw.includes("/")) {
+		return {
+			ok: true,
+			prepared: { text: raw, saved: [], guarded: [], empty: raw.trim() === "" },
+		};
+	}
+
 	const loaded = loadStore(file);
 	const snippets = loaded.snippets;
 	const { text, definitions } = stripDefinitions(raw);
