@@ -71,7 +71,7 @@ bun install
 bun run check
 ```
 
-`bun run check` typechecks and runs the tests with an enforced 99% line-coverage floor. The threshold lives in `package.json` under `config.coverageThreshold`.
+`bun run check` typechecks and runs the tests with Bun's native coverage threshold: 99% lines and functions per file, configured in `bunfig.toml` under `[test] coverageThreshold`.
 
 ## License
 

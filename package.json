@@ -21,12 +21,8 @@
 	],
 	"scripts": {
 		"typecheck": "tsc --noEmit",
-		"test": "bun run test:coverage",
-		"test:coverage": "bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage && bun scripts/check-coverage.ts",
-		"check": "bun run typecheck && bun run test:coverage"
-	},
-	"config": {
-		"coverageThreshold": 99
+		"test": "bun test --coverage",
+		"check": "bun run typecheck && bun run test"
 	},
 	"omp": {
 		"name": "Prompt Snippets",
