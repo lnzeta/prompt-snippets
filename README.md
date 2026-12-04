@@ -64,6 +64,15 @@ Override the store for either agent with `PROMPT_SNIPPETS_FILE=/absolute/path/sn
 - pi leaves a snippet at the very start of a prompt unexpanded when its value starts with `/`, and shows a warning. This avoids accidentally invoking a pi skill or prompt template. omp expands it.
 - Extension modules load at startup; restart after install or upgrade.
 
+## Development
+
+```bash
+bun install
+bun run check
+```
+
+`bun run check` typechecks and runs the tests with an enforced 99% line-coverage floor. The threshold lives in `package.json` under `config.coverageThreshold`.
+
 ## License
 
 GPL-3.0-only.

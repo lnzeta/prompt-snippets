@@ -140,6 +140,16 @@ function listSnippets(snippets: SnippetMap): string {
 export type NotifyLevel = "info" | "warning" | "error";
 export type Notify = (message: string, level: NotifyLevel) => void;
 
+function saveOrNotify(file: string, snippets: SnippetMap, notify: Notify): boolean {
+	try {
+		saveStore(file, snippets);
+		return true;
+	} catch (error) {
+		notify(`Cannot save snippets: ${String(error)}`, "error");
+		return false;
+	}
+}
+
 /** Run `/snippets` against `file`, reporting through `notify`. */
 export function runManagement(args: string, file: string, notify: Notify): void {
 	const loaded = loadStore(file);
@@ -168,12 +178,7 @@ export function runManagement(args: string, file: string, notify: Notify): void 
 					? unescapeQuoted(raw.slice(1, -1))
 					: raw;
 			snippets[name] = value;
-			try {
-				saveStore(file, snippets);
-			} catch (error) {
-				notify(`Cannot save snippets: ${String(error)}`, "error");
-				return;
-			}
+			if (!saveOrNotify(file, snippets, notify)) return;
 			notify(`Saved /${name}`, "info");
 			return;
 		}
@@ -185,22 +190,12 @@ export function runManagement(args: string, file: string, notify: Notify): void 
 				return;
 			}
 			delete snippets[name];
-			try {
-				saveStore(file, snippets);
-			} catch (error) {
-				notify(`Cannot save snippets: ${String(error)}`, "error");
-				return;
-			}
+			if (!saveOrNotify(file, snippets, notify)) return;
 			notify(`Deleted /${name}`, "info");
 			return;
 		}
 		case "clear": {
-			try {
-				saveStore(file, {});
-			} catch (error) {
-				notify(`Cannot save snippets: ${String(error)}`, "error");
-				return;
-			}
+			if (!saveOrNotify(file, {}, notify)) return;
 			notify("Deleted all snippets", "info");
 			return;
 		}

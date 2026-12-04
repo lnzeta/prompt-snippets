@@ -1,0 +1,299 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { ExtensionAPI as OmpAPI, ExtensionContext as OmpContext } from "@oh-my-pi/pi-coding-agent";
+import type {
+	ExtensionAPI as PiAPI,
+	ExtensionCommandContext as PiCommandContext,
+	InputEvent,
+	InputEventResult,
+} from "@earendil-works/pi-coding-agent";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { loadStore, saveStore } from "../src/core.ts";
+import ompAdapter from "../src/omp.ts";
+import piAdapter from "../src/pi.ts";
+
+const tempDirs: string[] = [];
+const initialStoreEnv = process.env.PROMPT_SNIPPETS_FILE;
+
+function makeStoreFile(): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-adapter-"));
+	tempDirs.push(dir);
+	const file = path.join(dir, "snippets.json");
+	process.env.PROMPT_SNIPPETS_FILE = file;
+	return file;
+}
+
+function makeBlockedStoreFile(): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-adapter-"));
+	tempDirs.push(dir);
+	const blocked = path.join(dir, "blocked");
+	fs.writeFileSync(blocked, "x");
+	const file = path.join(blocked, "snippets.json");
+	process.env.PROMPT_SNIPPETS_FILE = file;
+	return file;
+}
+
+afterEach(() => {
+	if (initialStoreEnv === undefined) delete process.env.PROMPT_SNIPPETS_FILE;
+	else process.env.PROMPT_SNIPPETS_FILE = initialStoreEnv;
+	for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+type PiCommandHandler = (args: string, ctx: PiCommandContext) => Promise<void>;
+type PiInputHandler = (event: InputEvent, ctx: PiCommandContext) => InputEventResult;
+
+function makePiHarness() {
+	const commands: Record<string, PiCommandHandler> = {};
+	const handlers: { input?: PiInputHandler } = {};
+	const pi = {
+		registerCommand(name: string, options: { handler: PiCommandHandler }) {
+			commands[name] = options.handler;
+		},
+		on(event: "input", handler: PiInputHandler) {
+			if (event === "input") handlers.input = handler;
+		},
+	} as unknown as PiAPI; // mock exposes only the hooks this adapter uses
+	piAdapter(pi);
+	return { commands, handlers, pi };
+}
+
+function makePiContext() {
+	const notices: Array<{ message: string; level: string }> = [];
+	const state = { editor: "draft" };
+	const ctx = {
+		ui: {
+			notify(message: string, level: string) {
+				notices.push({ message, level });
+			},
+			setEditorText(text: string) {
+				state.editor = text;
+			},
+		},
+	} as unknown as PiCommandContext; // mock exposes only the UI hooks this adapter uses
+	return { ctx, notices, state };
+}
+
+describe("pi adapter", () => {
+	test("saves definitions and expands input", () => {
+		const file = makeStoreFile();
+		const { handlers } = makePiHarness();
+		const { ctx, notices } = makePiContext();
+
+		const result = handlers.input!(
+			{ type: "input", source: "interactive", text: "/tone='Be concise.'\nReview /tone this" },
+			ctx,
+		);
+
+		expect(result).toEqual({ action: "transform", text: "Review Be concise. this" });
+		expect(notices).toContainEqual({ message: "Saved /tone", level: "info" });
+		expect(loadStore(file).snippets).toEqual({ tone: "Be concise." });
+	});
+
+	test("sends nothing for definitions-only and blank input", () => {
+		const file = makeStoreFile();
+		const { handlers } = makePiHarness();
+		const { ctx, state } = makePiContext();
+
+		expect(
+			handlers.input!({ type: "input", source: "interactive", text: "/only='saved'" }, ctx),
+		).toEqual({ action: "handled" });
+		expect(state.editor).toBe("");
+		expect(loadStore(file).snippets).toEqual({ only: "saved" });
+
+		expect(handlers.input!({ type: "input", source: "interactive", text: "   " }, ctx)).toEqual({
+			action: "handled",
+		});
+	});
+
+	test("leaves extension messages untouched", () => {
+		makeStoreFile();
+		const { handlers } = makePiHarness();
+		const { ctx } = makePiContext();
+		expect(handlers.input!({ type: "input", source: "extension", text: "/rev" }, ctx)).toEqual({
+			action: "continue",
+		});
+	});
+
+	test("guards a leading slash and warns", () => {
+		const file = makeStoreFile();
+		saveStore(file, { rev: "/review" });
+		const { handlers } = makePiHarness();
+		const { ctx, notices } = makePiContext();
+
+		expect(handlers.input!({ type: "input", source: "interactive", text: "/rev src/a.ts" }, ctx)).toEqual({
+			action: "continue",
+		});
+		expect(notices).toContainEqual({
+			message: 'Left /rev unexpanded: a leading "/" would be treated as a command',
+			level: "warning",
+		});
+	});
+
+	test("reports a load error without blocking input", () => {
+		const file = makeStoreFile();
+		fs.writeFileSync(file, "{");
+		const { handlers } = makePiHarness();
+		const { ctx, notices } = makePiContext();
+
+		expect(handlers.input!({ type: "input", source: "interactive", text: "Use /tone" }, ctx)).toEqual({
+			action: "continue",
+		});
+		expect(notices.some(entry => entry.message.startsWith("Snippet store error:"))).toBe(true);
+	});
+
+	test("cancels when the store cannot be written", () => {
+		makeBlockedStoreFile();
+		const { handlers } = makePiHarness();
+		const { ctx, notices } = makePiContext();
+
+		expect(handlers.input!({ type: "input", source: "interactive", text: "/x='y'" }, ctx)).toEqual({
+			action: "handled",
+		});
+		expect(notices.some(entry => entry.level === "error")).toBe(true);
+	});
+
+	test("registers the management command", async () => {
+		const file = makeStoreFile();
+		const { commands } = makePiHarness();
+		const { ctx } = makePiContext();
+		await commands.snippets("set tone calm", ctx);
+		expect(loadStore(file).snippets).toEqual({ tone: "calm" });
+	});
+});
+
+type OmpCommandHandler = (args: string, ctx: OmpContext) => Promise<void>;
+type OmpSessionStart = (event: unknown, ctx: OmpContext) => void;
+type OmpSessionShutdown = () => void;
+
+function makeOmpHarness() {
+	const commands: Record<string, OmpCommandHandler> = {};
+	const handlers: { session_start?: OmpSessionStart; session_shutdown?: OmpSessionShutdown } = {};
+	const warnings: unknown[][] = [];
+	const pi = {
+		registerCommand(name: string, options: { handler: OmpCommandHandler }) {
+			commands[name] = options.handler;
+		},
+		on(event: string, handler: unknown) {
+			if (typeof handler !== "function") return;
+			if (event === "session_start") handlers.session_start = handler as OmpSessionStart;
+			if (event === "session_shutdown") handlers.session_shutdown = handler as OmpSessionShutdown;
+		},
+		logger: {
+			warn(...args: unknown[]) {
+				warnings.push(args);
+			},
+		},
+	} as unknown as OmpAPI; // mock exposes only the hooks this adapter uses
+	ompAdapter(pi);
+	return { commands, handlers, warnings, pi };
+}
+
+function makeOmpContext(withComposer = true) {
+	const notices: Array<{ message: string; level: string }> = [];
+	const state: { editor: string; transform?: (raw: string) => string | undefined } = { editor: "draft" };
+	const ui: {
+		notify: (message: string, level: string) => void;
+		setEditorText: (text: string) => void;
+		composer?: { setSubmitTransform: (transform: ((raw: string) => string | undefined) | undefined) => void };
+	} = {
+		notify(message: string, level: string) {
+			notices.push({ message, level });
+		},
+		setEditorText(text: string) {
+			state.editor = text;
+		},
+	};
+	if (withComposer) {
+		ui.composer = {
+			setSubmitTransform(transform) {
+				state.transform = transform;
+			},
+		};
+	}
+	return { ctx: { ui } as unknown as OmpContext, notices, state }; // mock exposes only the UI hooks
+}
+
+describe("omp adapter", () => {
+	test("handles a host without a composer", () => {
+		const { handlers } = makeOmpHarness();
+		const { ctx } = makeOmpContext(false);
+		expect(handlers.session_start!({}, ctx)).toBeUndefined();
+		handlers.session_shutdown!();
+	});
+
+	test("installs, expands, saves, and unsets on shutdown", () => {
+		const file = makeStoreFile();
+		const { handlers } = makeOmpHarness();
+		const { ctx, notices, state } = makeOmpContext();
+
+		handlers.session_start!({}, ctx);
+		expect(state.transform).toBeTypeOf("function");
+		expect(state.transform!("/tone='Be concise.'\nReview /tone this")).toBe("Review Be concise. this");
+		expect(notices).toContainEqual({ message: "Saved /tone", level: "info" });
+		expect(loadStore(file).snippets).toEqual({ tone: "Be concise." });
+
+		handlers.session_shutdown!();
+		expect(state.transform).toBeUndefined();
+	});
+
+	test("sends nothing for definitions-only and blank input", () => {
+		makeStoreFile();
+		const { handlers } = makeOmpHarness();
+		const { ctx, state } = makeOmpContext();
+		handlers.session_start!({}, ctx);
+
+		expect(state.transform!("/only='saved'")).toBeUndefined();
+		expect(state.editor).toBe("");
+		expect(state.transform!("   ")).toBeUndefined();
+	});
+
+	test("does not guard a leading slash", () => {
+		const file = makeStoreFile();
+		saveStore(file, { rev: "/review" });
+		const { handlers } = makeOmpHarness();
+		const { ctx, state } = makeOmpContext();
+		handlers.session_start!({}, ctx);
+		expect(state.transform!("/rev src/a.ts")).toBe("/review src/a.ts");
+	});
+
+	test("logs a load error", () => {
+		const file = makeStoreFile();
+		fs.writeFileSync(file, "{");
+		const { handlers, warnings } = makeOmpHarness();
+		const { ctx, state } = makeOmpContext();
+		handlers.session_start!({}, ctx);
+
+		expect(state.transform!("Use /tone")).toBe("Use /tone");
+		expect(warnings).toHaveLength(1);
+	});
+
+	test("cancels when the store cannot be written", () => {
+		makeBlockedStoreFile();
+		const { handlers } = makeOmpHarness();
+		const { ctx, notices, state } = makeOmpContext();
+		handlers.session_start!({}, ctx);
+
+		expect(state.transform!("/x='y'")).toBeUndefined();
+		expect(notices.some(entry => entry.level === "error")).toBe(true);
+	});
+
+	test("reinstalls on a new session", () => {
+		makeStoreFile();
+		const { handlers } = makeOmpHarness();
+		const first = makeOmpContext();
+		const second = makeOmpContext();
+		handlers.session_start!({}, first.ctx);
+		handlers.session_start!({}, second.ctx);
+		expect(first.state.transform).toBeUndefined();
+		expect(second.state.transform).toBeTypeOf("function");
+	});
+
+	test("registers the management command", async () => {
+		const file = makeStoreFile();
+		const { commands } = makeOmpHarness();
+		const { ctx } = makeOmpContext();
+		await commands.snippets("set tone calm", ctx);
+		expect(loadStore(file).snippets).toEqual({ tone: "calm" });
+	});
+});

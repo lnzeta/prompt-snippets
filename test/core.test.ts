@@ -69,6 +69,10 @@ describe("expandSnippets", () => {
 		expect(expandSnippets("src/tone http://x/tone", { tone: "T" })).toBe("src/tone http://x/tone");
 	});
 
+	test("returns text unchanged when no snippets exist", () => {
+		expect(expandSnippets("Review /x", {})).toBe("Review /x");
+	});
+
 	test("guards a leading snippet whose value starts with a slash", () => {
 		const guarded: string[] = [];
 		expect(
@@ -99,6 +103,19 @@ describe("store", () => {
 		const file = makeTempFile();
 		fs.writeFileSync(file, JSON.stringify({ ok: "x", 1: "n", bad: 2 }));
 		expect(loadStore(file)).toEqual({ snippets: { ok: "x" } });
+	});
+
+	test("reports unreadable paths", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-"));
+		tempDirs.push(dir);
+		expect(loadStore(dir).error).toBeDefined();
+	});
+
+	test("cleans up when the target cannot be replaced", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-"));
+		tempDirs.push(dir);
+		expect(() => saveStore(dir, { x: "y" })).toThrow();
+		expect(fs.existsSync(`${dir}.${process.pid}.tmp`)).toBe(false);
 	});
 
 	test("honors PROMPT_SNIPPETS_FILE", () => {
@@ -192,5 +209,62 @@ describe("runManagement", () => {
 		expect(messages.pop()).toEqual({ message: "Deleted /tone", level: "info" });
 		runManagement("clear", file, notify);
 		expect(messages.pop()).toEqual({ message: "Deleted all snippets", level: "info" });
+	});
+
+	test("lists an empty store", () => {
+		const messages: Array<{ message: string; level: string }> = [];
+		runManagement("list", makeTempFile(), (message, level) => messages.push({ message, level }));
+		expect(messages.pop()).toEqual({
+			message: "No snippets. Define one inline: /name='text with spaces'",
+			level: "info",
+		});
+	});
+
+	test("sets quoted values with escapes", () => {
+		const file = makeTempFile();
+		runManagement(String.raw`set q 'it\'s'`, file, () => {});
+		expect(loadStore(file).snippets).toEqual({ q: "it's" });
+	});
+
+	test("truncates long values in list output", () => {
+		const file = makeTempFile();
+		saveStore(file, { long: "x".repeat(70) });
+		const messages: Array<{ message: string; level: string }> = [];
+		runManagement("list", file, (message, level) => messages.push({ message, level }));
+		expect(messages.pop()?.message).toBe(`/long = ${"x".repeat(60)}...`);
+	});
+
+	test("reports invalid names and unknown snippets", () => {
+		const file = makeTempFile();
+		const messages: Array<{ message: string; level: string }> = [];
+		const notify = (message: string, level: string) => messages.push({ message, level });
+
+		runManagement("set", file, notify);
+		expect(messages.pop()).toEqual({ message: "Usage: /snippets set <name> <text>", level: "warning" });
+		runManagement("rm missing", file, notify);
+		expect(messages.pop()).toEqual({ message: "Unknown snippet: /missing", level: "warning" });
+		runManagement("rm", file, notify);
+		expect(messages.pop()).toEqual({ message: "Unknown snippet: (missing name)", level: "warning" });
+	});
+
+	test("reports unknown actions", () => {
+		const messages: Array<{ message: string; level: string }> = [];
+		runManagement("bogus", makeTempFile(), (message, level) => messages.push({ message, level }));
+		expect(messages.pop()?.message).toContain("Usage:");
+	});
+
+	test("reports save failures", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-"));
+		tempDirs.push(dir);
+		const blocked = path.join(dir, "blocked");
+		fs.writeFileSync(blocked, "x");
+		const file = path.join(blocked, "snippets.json");
+		const messages: Array<{ message: string; level: string }> = [];
+		const notify = (message: string, level: string) => messages.push({ message, level });
+
+		runManagement("set tone calm", file, notify);
+		expect(messages.some(entry => entry.level === "error")).toBe(true);
+		runManagement("clear", file, notify);
+		expect(messages.filter(entry => entry.level === "error")).toHaveLength(2);
 	});
 });
