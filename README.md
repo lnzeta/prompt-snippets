@@ -1,14 +1,22 @@
 # prompt-snippets
 
-Inline prompt snippets for omp. Expand saved text anywhere in a prompt and define shortcuts inline.
+Inline prompt snippets for omp and pi. Expand saved text anywhere in a prompt and define shortcuts inline.
 
 ## Install
+
+omp:
 
 ```bash
 omp plugin install github:lnzeta/prompt-snippets
 ```
 
-Restart omp after installing.
+pi:
+
+```bash
+pi install git:github.com/lnzeta/prompt-snippets
+```
+
+Restart the agent after installing or upgrading.
 
 ## Usage
 
@@ -41,14 +49,19 @@ Definitions are stripped from the prompt, saved, and usable in the same prompt. 
 /snippets clear
 ```
 
-Store: `~/.omp/agent/snippets.json`.
+Store: `<agent dir>/snippets.json`.
+
+- omp: `~/.omp/agent/snippets.json`
+- pi: `~/.pi/agent/snippets.json`
+
+Override the store for either agent with `PROMPT_SNIPPETS_FILE=/absolute/path/snippets.json`.
 
 ## Notes
 
-- omp only.
 - Expansion is one pass; inserted snippet text is not expanded again.
 - Unknown `/tokens` are left alone.
-- Paths and URLs (`src/foo`, `http://x/y`) are not expanded.
+- Relative paths and URLs (`src/foo`, `http://x/y`) are not expanded.
+- pi leaves a snippet at the very start of a prompt unexpanded when its value starts with `/`, and shows a warning. This avoids accidentally invoking a pi skill or prompt template. omp expands it.
 - Extension modules load at startup; restart after install or upgrade.
 
 ## License

@@ -1,0 +1,196 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	expandSnippets,
+	loadStore,
+	prepareSubmission,
+	resolveSnippetsFile,
+	runManagement,
+	saveStore,
+	stripDefinitions,
+} from "../src/core.ts";
+
+const tempDirs: string[] = [];
+
+function makeTempFile(): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-"));
+	tempDirs.push(dir);
+	return path.join(dir, "snippets.json");
+}
+
+afterEach(() => {
+	for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("stripDefinitions", () => {
+	test("removes line and inline definitions in order", () => {
+		const input = "/tone='Be concise.'\n/tests=\"Add tests\"\nReview /tone this and /tests";
+		expect(stripDefinitions(input)).toEqual({
+			text: "Review /tone this and /tests",
+			definitions: [
+				["tone", "Be concise."],
+				["tests", "Add tests"],
+			],
+		});
+	});
+
+	test("removes an inline definition between words", () => {
+		expect(stripDefinitions("Review /tone='Be concise.' this")).toEqual({
+			text: "Review this",
+			definitions: [["tone", "Be concise."]],
+		});
+	});
+
+	test("unescapes quoted values and accepts bare values", () => {
+		expect(stripDefinitions(String.raw`/q='it\'s' /raw=fast`)).toEqual({
+			text: "",
+			definitions: [
+				["q", "it's"],
+				["raw", "fast"],
+			],
+		});
+	});
+});
+
+describe("expandSnippets", () => {
+	test("expands known tokens and leaves unknown tokens alone", () => {
+		expect(expandSnippets("Review /concise this and /other", { concise: "short" })).toBe(
+			"Review short this and /other",
+		);
+	});
+
+	test("expands once, not recursively", () => {
+		expect(expandSnippets("/a", { a: "/b", b: "B" })).toBe("/b");
+	});
+
+	test("does not expand relative paths or URLs", () => {
+		expect(expandSnippets("src/tone http://x/tone", { tone: "T" })).toBe("src/tone http://x/tone");
+	});
+
+	test("guards a leading snippet whose value starts with a slash", () => {
+		const guarded: string[] = [];
+		expect(
+			expandSnippets("/rev src/a.ts", { rev: "/review" }, { onLeadingSlash: name => guarded.push(name) }),
+		).toBe("/rev src/a.ts");
+		expect(guarded).toEqual(["rev"]);
+		expect(expandSnippets("Use /rev", { rev: "/review" })).toBe("Use /review");
+		expect(expandSnippets("/rev", { rev: "Review" })).toBe("Review");
+	});
+});
+
+describe("store", () => {
+	test("round-trips snippets", () => {
+		const file = makeTempFile();
+		saveStore(file, { tone: "Be concise." });
+		expect(loadStore(file)).toEqual({ snippets: { tone: "Be concise." } });
+	});
+
+	test("reports malformed and non-object stores", () => {
+		const file = makeTempFile();
+		fs.writeFileSync(file, "{");
+		expect(loadStore(file).error).toContain("cannot parse");
+		fs.writeFileSync(file, "[]");
+		expect(loadStore(file).error).toBe("snippets file is not a JSON object");
+	});
+
+	test("filters invalid names and values", () => {
+		const file = makeTempFile();
+		fs.writeFileSync(file, JSON.stringify({ ok: "x", 1: "n", bad: 2 }));
+		expect(loadStore(file)).toEqual({ snippets: { ok: "x" } });
+	});
+
+	test("honors PROMPT_SNIPPETS_FILE", () => {
+		const previous = process.env.PROMPT_SNIPPETS_FILE;
+		try {
+			process.env.PROMPT_SNIPPETS_FILE = "/tmp/custom-snippets.json";
+			expect(resolveSnippetsFile("/agent")).toBe("/tmp/custom-snippets.json");
+			delete process.env.PROMPT_SNIPPETS_FILE;
+			expect(resolveSnippetsFile("/agent")).toBe(path.join("/agent", "snippets.json"));
+		} finally {
+			if (previous === undefined) delete process.env.PROMPT_SNIPPETS_FILE;
+			else process.env.PROMPT_SNIPPETS_FILE = previous;
+		}
+	});
+});
+
+describe("prepareSubmission", () => {
+	test("saves definitions and expands in the same prompt", () => {
+		const file = makeTempFile();
+		expect(prepareSubmission("/tone='Be concise.'\nReview /tone this", file)).toEqual({
+			ok: true,
+			prepared: {
+				text: "Review Be concise. this",
+				saved: ["tone"],
+				guarded: [],
+				empty: false,
+			},
+		});
+		expect(loadStore(file).snippets).toEqual({ tone: "Be concise." });
+	});
+
+	test("treats a definitions-only prompt as empty", () => {
+		const file = makeTempFile();
+		const result = prepareSubmission("/tone='Be concise.'", file);
+		expect(result.ok).toBe(true);
+		if (result.ok) expect(result.prepared.empty).toBe(true);
+	});
+
+	test("expands a definition used later in the same prompt", () => {
+		const file = makeTempFile();
+		const result = prepareSubmission("/x='A' /x", file);
+		expect(result.ok).toBe(true);
+		if (result.ok) expect(result.prepared.text).toBe("A");
+	});
+
+	test("guards a leading slash only when asked", () => {
+		const file = makeTempFile();
+		saveStore(file, { rev: "/review" });
+
+		const guarded = prepareSubmission("/rev src/a.ts", file, { guardLeadingSlash: true });
+		expect(guarded.ok).toBe(true);
+		if (guarded.ok) {
+			expect(guarded.prepared.text).toBe("/rev src/a.ts");
+			expect(guarded.prepared.guarded).toEqual(["rev"]);
+		}
+
+		const unguarded = prepareSubmission("/rev src/a.ts", file);
+		expect(unguarded.ok).toBe(true);
+		if (unguarded.ok) expect(unguarded.prepared.text).toBe("/review src/a.ts");
+	});
+
+	test("returns a load error without blocking the prompt", () => {
+		const file = makeTempFile();
+		fs.writeFileSync(file, "{");
+		const result = prepareSubmission("Use /tone", file);
+		expect(result.ok).toBe(true);
+		if (result.ok) expect(result.prepared.loadError).toContain("cannot parse");
+	});
+
+	test("cancels when the store cannot be written", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-"));
+		tempDirs.push(dir);
+		const blocked = path.join(dir, "blocked");
+		fs.writeFileSync(blocked, "x");
+		const result = prepareSubmission("/tone='x'", path.join(blocked, "snippets.json"));
+		expect(result.ok).toBe(false);
+	});
+});
+
+describe("runManagement", () => {
+	test("sets, lists, removes, and clears snippets", () => {
+		const file = makeTempFile();
+		const messages: Array<{ message: string; level: string }> = [];
+		const notify = (message: string, level: string) => messages.push({ message, level });
+
+		runManagement("set tone Be concise.", file, notify);
+		expect(messages.pop()).toEqual({ message: "Saved /tone", level: "info" });
+		runManagement("list", file, notify);
+		expect(messages.pop()).toEqual({ message: "/tone = Be concise.", level: "info" });
+		runManagement("rm tone", file, notify);
+		expect(messages.pop()).toEqual({ message: "Deleted /tone", level: "info" });
+		runManagement("clear", file, notify);
+		expect(messages.pop()).toEqual({ message: "Deleted all snippets", level: "info" });
+	});
+});
