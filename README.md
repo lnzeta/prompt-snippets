@@ -60,7 +60,7 @@ Override the store for either agent with `PROMPT_SNIPPETS_FILE=/absolute/path/sn
 
 - Expansion is one pass; inserted snippet text is not expanded again.
 - Unknown `/tokens` are left alone.
-- Relative paths and URLs (`src/foo`, `http://x/y`) are not expanded.
+- Paths and URLs (`src/foo`, `./foo`, `/usr/bin`, `http://x/y`) are not expanded.
 - pi leaves a snippet at the very start of a prompt unexpanded when its value starts with `/`, and shows a warning. This avoids accidentally invoking a pi skill or prompt template. omp expands it.
 - Extension modules load at startup; restart after install or upgrade.
 

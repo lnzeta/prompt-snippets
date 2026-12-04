@@ -17,7 +17,7 @@ const LINE_DEFINITION = new RegExp(
 	"gm",
 );
 const INLINE_DEFINITION = new RegExp(`(^[ \\t]*|[ \\t]+)\\/(${NAME_SOURCE})[ \\t]*=[ \\t]*${VALUE_SOURCE}`, "gm");
-const USE = new RegExp(String.raw`(?<![\w/])\/(${NAME_SOURCE})(?![\w=\-])(?!\.\w)`, "g");
+const USE = new RegExp(String.raw`(?<![\w/.])\/(${NAME_SOURCE})(?![\w=\-/])(?!\.\w)`, "g");
 
 function unescapeQuoted(value: string): string {
 	return value.replace(/\\([\\'"])/g, "$1");

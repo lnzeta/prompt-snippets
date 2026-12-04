@@ -69,6 +69,12 @@ describe("expandSnippets", () => {
 		expect(expandSnippets("src/tone http://x/tone", { tone: "T" })).toBe("src/tone http://x/tone");
 	});
 
+	test("does not expand absolute or dot-relative paths", () => {
+		expect(expandSnippets("/usr/bin /tmp/x", { usr: "U", tmp: "T" })).toBe("/usr/bin /tmp/x");
+		expect(expandSnippets("./foo ../bar", { foo: "F", bar: "B" })).toBe("./foo ../bar");
+		expect(expandSnippets("/concise/this", { concise: "short" })).toBe("/concise/this");
+	});
+
 	test("returns text unchanged when no snippets exist", () => {
 		expect(expandSnippets("Review /x", {})).toBe("Review /x");
 	});
