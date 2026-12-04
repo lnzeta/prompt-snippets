@@ -13,22 +13,26 @@ import {
 	resolveSnippetsFile,
 	runManagement,
 	type SnippetSources,
+	snippetPrefixAt,
 } from "./core.ts";
 
 function sourcesFor(ctx: ExtensionContext): SnippetSources {
+	const cwd = ctx.sessionManager.getCwd();
 	return {
 		user: resolveSnippetsFile(getAgentDir()),
-		project: ctx.isProjectTrusted() ? path.join(ctx.cwd, CONFIG_DIR_NAME, "snippets.json") : undefined,
+		project: ctx.isProjectTrusted() ? path.join(cwd, CONFIG_DIR_NAME, "snippets.json") : undefined,
 	};
 }
 
-function installAutocomplete(ctx: ExtensionContext, sources: SnippetSources, seen: WeakSet<object>): void {
+function installAutocomplete(ctx: ExtensionContext, seen: WeakSet<object>): void {
 	if (seen.has(ctx.ui)) return;
 	seen.add(ctx.ui);
 
 	ctx.ui.addAutocompleteProvider((current) => ({
 		async getSuggestions(lines, line, col, options) {
 			const suggestions = await current.getSuggestions(lines, line, col, options);
+			if (!snippetPrefixAt(lines, line, col)) return suggestions;
+			const sources = sourcesFor(ctx);
 			return mergeCompletions(suggestions, completeSnippet(lines, line, col, loadSources(sources).snippets));
 		},
 		applyCompletion(lines, line, col, item, prefix) {
@@ -51,7 +55,7 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_start", (_event, ctx) => {
-		installAutocomplete(ctx, sourcesFor(ctx), autocompleteContexts);
+		installAutocomplete(ctx, autocompleteContexts);
 	});
 
 	pi.on("input", (event, ctx) => {

@@ -71,6 +71,15 @@ interface TestAutocompleteProvider {
 		prefix: string,
 	): { lines: string[]; cursorLine: number; cursorCol: number };
 	shouldTriggerFileCompletion?(lines: string[], line: number, col: number): boolean;
+	getForceFileSuggestions?(
+		lines: string[],
+		line: number,
+		col: number,
+		signal?: AbortSignal,
+	): Promise<TestSuggestions | null>;
+	getInlineHint?(lines: string[], line: number, col: number): string | null;
+	trySyncInlineReplace?(textBeforeCursor: string): { replaceLen: number; insert: string } | null;
+	trySyncModelMentionCompletion?(lines: string[], line: number, col: number): unknown;
 }
 
 type TestAutocompleteFactory = (current: TestAutocompleteProvider) => TestAutocompleteProvider;
@@ -94,11 +103,12 @@ function makePiHarness() {
 
 function makePiContext(options: { cwd?: string; trusted?: boolean } = {}) {
 	const notices: Array<{ message: string; level: string }> = [];
-	const state = { editor: "draft" };
+	const state = { editor: "draft", cwd: options.cwd ?? process.cwd() };
 	const autocompleteFactories: TestAutocompleteFactory[] = [];
 	const ctx = {
-		cwd: options.cwd ?? process.cwd(),
+		cwd: state.cwd,
 		isProjectTrusted: () => options.trusted ?? false,
+		sessionManager: { getCwd: () => state.cwd },
 		ui: {
 			notify(message: string, level: string) {
 				notices.push({ message, level });
@@ -257,7 +267,10 @@ describe("pi adapter", () => {
 		expect(autocompleteFactories).toHaveLength(1);
 
 		const current: TestAutocompleteProvider = {
-			async getSuggestions() {
+			async getSuggestions(lines) {
+				if (lines[0]?.startsWith("@")) {
+					return { prefix: "@", items: [{ value: "@x", label: "@x" }] };
+				}
 				return {
 					prefix: "/con",
 					items: [
@@ -281,6 +294,10 @@ describe("pi adapter", () => {
 				{ value: "/concise", label: "/concise", description: "Be concise." },
 				{ value: "/config", label: "/config" },
 			],
+		});
+		expect(await provider.getSuggestions(["@file"], 0, 5)).toEqual({
+			prefix: "@",
+			items: [{ value: "@x", label: "@x" }],
 		});
 		expect(provider.applyCompletion([], 0, 0, { value: "/x", label: "/x" }, "/x")).toEqual({
 			lines: ["applied"],
@@ -351,7 +368,10 @@ function makeOmpHarness() {
 
 function makeOmpContext(withComposer = true, options: { cwd?: string; trusted?: boolean } = {}) {
 	const notices: Array<{ message: string; level: string }> = [];
-	const state: { editor: string; transform?: (raw: string) => string | undefined } = { editor: "draft" };
+	const state: { editor: string; cwd: string; transform?: (raw: string) => string | undefined } = {
+		editor: "draft",
+		cwd: options.cwd ?? process.cwd(),
+	};
 	const autocompleteFactories: TestAutocompleteFactory[] = [];
 	const ui: {
 		notify: (message: string, level: string) => void;
@@ -377,8 +397,9 @@ function makeOmpContext(withComposer = true, options: { cwd?: string; trusted?: 
 		};
 	}
 	const ctx = {
-		cwd: options.cwd ?? process.cwd(),
+		cwd: state.cwd,
 		isProjectTrusted: () => options.trusted ?? false,
+		sessionManager: { getCwd: () => state.cwd },
 		ui,
 	} as unknown as OmpContext; // mock exposes only the UI hooks
 	return { ctx, notices, state, autocompleteFactories };
@@ -455,6 +476,22 @@ describe("omp adapter", () => {
 		expect(untrusted.state.transform!("/extra")).toBe("/extra");
 	});
 
+	test("reloads project snippets when the session cwd changes", () => {
+		makeStoreFile();
+		const first = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-project-"));
+		const second = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-project-"));
+		tempDirs.push(first, second);
+		saveStore(path.join(first, ".omp", "snippets.json"), { one: "ONE" });
+		saveStore(path.join(second, ".omp", "snippets.json"), { two: "TWO" });
+		const { handlers } = makeOmpHarness();
+		const { ctx, state } = makeOmpContext(true, { cwd: first, trusted: true });
+		handlers.session_start!({}, ctx);
+
+		expect(state.transform!("/one")).toBe("ONE");
+		state.cwd = second;
+		expect(state.transform!("/two")).toBe("TWO");
+	});
+
 	test("logs project store errors", () => {
 		const user = makeStoreFile();
 		saveStore(user, { tone: "T" });
@@ -510,7 +547,10 @@ describe("omp adapter", () => {
 		expect(autocompleteFactories).toHaveLength(1);
 
 		const current: TestAutocompleteProvider = {
-			async getSuggestions() {
+			async getSuggestions(lines) {
+				if (lines[0]?.startsWith("@")) {
+					return { prefix: "@", items: [{ value: "@x", label: "@x" }] };
+				}
 				return {
 					prefix: "/con",
 					items: [
@@ -525,6 +565,12 @@ describe("omp adapter", () => {
 			shouldTriggerFileCompletion() {
 				return false;
 			},
+			async getForceFileSuggestions() {
+				return { prefix: "@", items: [{ value: "@x", label: "@x" }] };
+			},
+			getInlineHint() {
+				return "hint";
+			},
 		};
 		const provider = autocompleteFactories[0](current);
 		expect(await provider.getSuggestions(["/con"], 0, 4)).toEqual({
@@ -535,12 +581,21 @@ describe("omp adapter", () => {
 				{ value: "/config", label: "/config" },
 			],
 		});
+		expect(await provider.getSuggestions(["@file"], 0, 5)).toEqual({
+			prefix: "@",
+			items: [{ value: "@x", label: "@x" }],
+		});
 		expect(provider.applyCompletion([], 0, 0, { value: "/x", label: "/x" }, "/x")).toEqual({
 			lines: ["applied"],
 			cursorLine: 0,
 			cursorCol: 7,
 		});
 		expect(provider.shouldTriggerFileCompletion!([], 0, 0)).toBe(false);
+		expect(await provider.getForceFileSuggestions!([], 0, 0)).toEqual({
+			prefix: "@",
+			items: [{ value: "@x", label: "@x" }],
+		});
+		expect(provider.getInlineHint!([], 0, 0)).toBe("hint");
 
 		const noHost: TestAutocompleteProvider = {
 			async getSuggestions() {

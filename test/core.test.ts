@@ -12,6 +12,7 @@ import {
 	resolveSnippetsFile,
 	runManagement,
 	saveStore,
+	snippetPrefixAt,
 	stripDefinitions,
 } from "../src/core.ts";
 
@@ -81,6 +82,7 @@ describe("expandSnippets", () => {
 	test("does not expand absolute or dot-relative paths", () => {
 		expect(expandSnippets("/usr/bin /tmp/x", { usr: "U", tmp: "T" })).toBe("/usr/bin /tmp/x");
 		expect(expandSnippets("./foo ../bar", { foo: "F", bar: "B" })).toBe("./foo ../bar");
+		expect(expandSnippets("C:/foo ~/bar", { foo: "F", bar: "B" })).toBe("C:/foo ~/bar");
 		expect(expandSnippets("/concise/this", { concise: "short" })).toBe("/concise/this");
 	});
 
@@ -96,6 +98,20 @@ describe("expandSnippets", () => {
 		expect(guarded).toEqual(["rev"]);
 		expect(expandSnippets("Use /rev", { rev: "/review" })).toBe("Use /review");
 		expect(expandSnippets("/rev", { rev: "Review" })).toBe("Review");
+	});
+});
+
+describe("snippetPrefixAt", () => {
+	test("returns the token immediately before the cursor", () => {
+		expect(snippetPrefixAt(["Review /con"], 0, 11)).toBe("/con");
+		expect(snippetPrefixAt(["  /con"], 0, 6)).toBe("/con");
+		expect(snippetPrefixAt(["/con"], 0, 4)).toBe("/con");
+	});
+
+	test("returns undefined outside a token", () => {
+		expect(snippetPrefixAt(["Review con"], 0, 10)).toBeUndefined();
+		expect(snippetPrefixAt(["/"], 0, 1)).toBeUndefined();
+		expect(snippetPrefixAt([], 0, 0)).toBeUndefined();
 	});
 });
 
@@ -166,6 +182,18 @@ describe("mergeCompletions", () => {
 
 	test("keeps host suggestions on prefix mismatch", () => {
 		expect(mergeCompletions(current, { prefix: "/co", items: [] })).toBe(current);
+	});
+
+	test("accepts indented host prefixes", () => {
+		const indented = { prefix: "  /con", items: [{ value: "/config", label: "/config" }] };
+		expect(mergeCompletions(indented, snippets)).toEqual({
+			prefix: "  /con",
+			items: [...snippets.items, { value: "/config", label: "/config" }],
+		});
+		expect(mergeCompletions({ prefix: "x/con", items: [] }, snippets)).toEqual({
+			prefix: "x/con",
+			items: [],
+		});
 	});
 });
 
@@ -337,13 +365,10 @@ describe("prepareSubmission", () => {
 		tempDirs.push(dir);
 		const file = path.join(dir, "snippets.json");
 		fs.writeFileSync(file, "{}");
-		fs.chmodSync(dir, 0o500);
-		try {
-			const result = prepareSubmission("/tone='x'", { user: file });
-			expect(result.ok).toBe(false);
-		} finally {
-			fs.chmodSync(dir, 0o700);
-		}
+		fs.mkdirSync(`${file}.${process.pid}.tmp`);
+
+		const result = prepareSubmission("/tone='x'", { user: file });
+		expect(result.ok).toBe(false);
 	});
 
 	test("refuses definitions when the store is unreadable", () => {

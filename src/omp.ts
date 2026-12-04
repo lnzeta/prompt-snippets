@@ -13,22 +13,26 @@ import {
 	resolveSnippetsFile,
 	runManagement,
 	type SnippetSources,
+	snippetPrefixAt,
 } from "./core.ts";
 
 function sourcesFor(ctx: ExtensionContext): SnippetSources {
+	const cwd = ctx.sessionManager.getCwd();
 	return {
 		user: resolveSnippetsFile(getAgentDir()),
-		project: ctx.isProjectTrusted() ? path.join(ctx.cwd, ".omp", "snippets.json") : undefined,
+		project: ctx.isProjectTrusted() ? path.join(cwd, ".omp", "snippets.json") : undefined,
 	};
 }
 
-function installAutocomplete(ctx: ExtensionContext, sources: SnippetSources, seen: WeakSet<object>): void {
+function installAutocomplete(ctx: ExtensionContext, seen: WeakSet<object>): void {
 	if (seen.has(ctx.ui)) return;
 	seen.add(ctx.ui);
 
 	ctx.ui.addAutocompleteProvider((current) => ({
 		async getSuggestions(lines, line, col, signal, onPartial) {
 			const suggestions = await current.getSuggestions(lines, line, col, signal, onPartial);
+			if (!snippetPrefixAt(lines, line, col)) return suggestions;
+			const sources = sourcesFor(ctx);
 			return mergeCompletions(suggestions, completeSnippet(lines, line, col, loadSources(sources).snippets));
 		},
 		applyCompletion(lines, line, col, item, prefix) {
@@ -37,6 +41,10 @@ function installAutocomplete(ctx: ExtensionContext, sources: SnippetSources, see
 		shouldTriggerFileCompletion(lines, line, col) {
 			return current.shouldTriggerFileCompletion?.(lines, line, col) ?? true;
 		},
+		getForceFileSuggestions: current.getForceFileSuggestions?.bind(current),
+		getInlineHint: current.getInlineHint?.bind(current),
+		trySyncModelMentionCompletion: current.trySyncModelMentionCompletion?.bind(current),
+		trySyncInlineReplace: current.trySyncInlineReplace?.bind(current),
 	}));
 }
 
@@ -49,15 +57,12 @@ function registerManagement(pi: ExtensionAPI): void {
 	});
 }
 
-function installSubmitTransform(
-	pi: ExtensionAPI,
-	ctx: ExtensionContext,
-	sources: SnippetSources,
-): (() => void) | undefined {
+function installSubmitTransform(pi: ExtensionAPI, ctx: ExtensionContext): (() => void) | undefined {
 	const composer = ctx.ui.composer;
 	if (!composer) return undefined;
 
 	composer.setSubmitTransform((raw) => {
+		const sources = sourcesFor(ctx);
 		const result = prepareSubmission(raw, sources);
 		if (!result.ok) {
 			ctx.ui.notify(`Cannot save snippets: ${result.error}`, "error");
@@ -94,9 +99,8 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 	const autocompleteContexts = new WeakSet<object>();
 	pi.on("session_start", (_event, ctx) => {
 		uninstall?.();
-		const sources = sourcesFor(ctx);
-		uninstall = installSubmitTransform(pi, ctx, sources);
-		installAutocomplete(ctx, sources, autocompleteContexts);
+		uninstall = installSubmitTransform(pi, ctx);
+		installAutocomplete(ctx, autocompleteContexts);
 	});
 	pi.on("session_shutdown", () => {
 		uninstall?.();

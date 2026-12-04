@@ -17,7 +17,7 @@ const LINE_DEFINITION = new RegExp(
 	"gm",
 );
 const INLINE_DEFINITION = new RegExp(`(^[ \\t]*|[ \\t]+)\\/(${NAME_SOURCE})[ \\t]*=[ \\t]*${VALUE_SOURCE}`, "gm");
-const USE = new RegExp(String.raw`(?<![\w/.])\/(${NAME_SOURCE})(?![\w=\-/])(?!\.\w)`, "g");
+const USE = new RegExp(String.raw`(?<![\w/.:~])\/(${NAME_SOURCE})(?![\w=\-/])(?!\.\w)`, "g");
 
 function unescapeQuoted(value: string): string {
 	return value.replace(/\\([\\'"])/g, "$1");
@@ -81,6 +81,15 @@ export interface SnippetCompletions {
 	items: SnippetCompletionItem[];
 }
 
+const SNIPPET_TOKEN = /(?:^|[ \t])\/([A-Za-z_][A-Za-z0-9_.-]*)$/;
+
+/** The `/name` token immediately before the cursor, if any. */
+export function snippetPrefixAt(lines: string[], line: number, column: number): string | undefined {
+	const before = (lines[line] ?? "").slice(0, column);
+	const match = before.match(SNIPPET_TOKEN);
+	return match ? `/${match[1]}` : undefined;
+}
+
 /** Suggest snippet names for the `/token` before the cursor. */
 export function completeSnippet(
 	lines: string[],
@@ -88,16 +97,15 @@ export function completeSnippet(
 	column: number,
 	snippets: SnippetMap,
 ): SnippetCompletions | undefined {
-	const before = (lines[line] ?? "").slice(0, column);
-	const match = before.match(/(?:^|[ \t])\/([A-Za-z_][A-Za-z0-9_.-]*)$/);
-	if (!match) return undefined;
-	const partial = match[1];
+	const prefix = snippetPrefixAt(lines, line, column);
+	if (!prefix) return undefined;
+	const partial = prefix.slice(1);
 	const names = Object.keys(snippets)
 		.filter((name) => NAME_PATTERN.test(name) && name.startsWith(partial))
 		.sort();
 	if (names.length === 0) return undefined;
 	return {
-		prefix: `/${partial}`,
+		prefix,
 		items: names.map((name) => {
 			const value = snippets[name].replace(/\s+/g, " ").trim();
 			return {
@@ -116,7 +124,9 @@ export function mergeCompletions(
 ): SnippetCompletions | null {
 	if (!snippets) return current;
 	if (!current) return snippets;
-	if (current.prefix !== snippets.prefix) return current;
+	if (!current.prefix.endsWith(snippets.prefix)) return current;
+	const leading = current.prefix.slice(0, -snippets.prefix.length);
+	if (leading.trim() !== "") return current;
 	const snippetValues = new Set(snippets.items.map((item) => item.value));
 	return {
 		prefix: current.prefix,
