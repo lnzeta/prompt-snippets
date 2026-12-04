@@ -2,17 +2,32 @@
  * pi adapter: `input` transform and `/snippets`.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
+import * as path from "node:path";
 import {
 	completeSnippet,
-	loadStore,
+	loadSources,
 	mergeCompletions,
 	prepareSubmission,
 	resolveSnippetsFile,
 	runManagement,
+	type SnippetSources,
 } from "./core.ts";
 
-function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<object>): void {
+function sourcesFor(ctx: ExtensionContext): SnippetSources {
+	return {
+		user: resolveSnippetsFile(getAgentDir()),
+		project: ctx.isProjectTrusted()
+			? path.join(ctx.cwd, CONFIG_DIR_NAME, "snippets.json")
+			: undefined,
+	};
+}
+
+function installAutocomplete(
+	ctx: ExtensionContext,
+	sources: SnippetSources,
+	seen: WeakSet<object>,
+): void {
 	if (seen.has(ctx.ui)) return;
 	seen.add(ctx.ui);
 
@@ -21,7 +36,7 @@ function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<
 			const suggestions = await current.getSuggestions(lines, line, col, options);
 			return mergeCompletions(
 				suggestions,
-				completeSnippet(lines, line, col, loadStore(file).snippets),
+				completeSnippet(lines, line, col, loadSources(sources).snippets),
 			);
 		},
 		applyCompletion(lines, line, col, item, prefix) {
@@ -34,25 +49,24 @@ function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<
 }
 
 export default function promptSnippets(pi: ExtensionAPI): void {
-	const file = resolveSnippetsFile(getAgentDir());
 	const autocompleteContexts = new WeakSet<object>();
 
 	pi.registerCommand("snippets", {
 		description: "List, define, or delete inline prompt snippets",
 		handler: async (args, ctx) => {
-			runManagement(args, file, (message, level) => ctx.ui.notify(message, level));
+			runManagement(args, sourcesFor(ctx), (message, level) => ctx.ui.notify(message, level));
 		},
 	});
 
 	pi.on("session_start", (_event, ctx) => {
-		installAutocomplete(ctx, file, autocompleteContexts);
+		installAutocomplete(ctx, sourcesFor(ctx), autocompleteContexts);
 	});
 
 	pi.on("input", (event, ctx) => {
 		// Extension-injected messages are not user drafts; leave them untouched.
 		if (event.source === "extension") return { action: "continue" };
 
-		const result = prepareSubmission(event.text, file, { guardLeadingSlash: true });
+		const result = prepareSubmission(event.text, sourcesFor(ctx), { guardLeadingSlash: true });
 		if (!result.ok) {
 			ctx.ui.notify(`Cannot save snippets: ${result.error}`, "error");
 			return { action: "handled" };
@@ -61,6 +75,9 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 		const prepared = result.prepared;
 		if (prepared.loadError) {
 			ctx.ui.notify(`Snippet store error: ${prepared.loadError}`, "warning");
+		}
+		if (prepared.projectError) {
+			ctx.ui.notify(`Project snippets error: ${prepared.projectError}`, "warning");
 		}
 		if (prepared.saved.length > 0) {
 			ctx.ui.notify(`Saved ${prepared.saved.map(name => `/${name}`).join(", ")}`, "info");

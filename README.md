@@ -56,6 +56,13 @@ Store: `<agent dir>/snippets.json`.
 
 Override the store for either agent with `PROMPT_SNIPPETS_FILE=/absolute/path/snippets.json`.
 
+Trusted projects can add snippets in their config directory:
+
+- omp: `<cwd>/.omp/snippets.json`
+- pi: `<cwd>/.pi/snippets.json`
+
+Project snippets are read-only from `/snippets`; definitions and `/snippets set` write the user store. User snippets override project snippets. `/snippets rm` refuses project-only names, and `/snippets clear` clears only the user store.
+
 ## Notes
 
 - Expansion is one pass; inserted snippet text is not expanded again.

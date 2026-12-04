@@ -178,6 +178,32 @@ export function resolveSnippetsFile(agentDir: string): string {
 	return override ? override : path.join(agentDir, "snippets.json");
 }
 
+export interface SnippetSources {
+	user: string;
+	project?: string;
+}
+
+export interface LoadedSources {
+	snippets: SnippetMap;
+	user: SnippetMap;
+	project: SnippetMap;
+	userError?: string;
+	projectError?: string;
+}
+
+/** Load the user store and an optional read-only project overlay. User snippets win. */
+export function loadSources(sources: SnippetSources): LoadedSources {
+	const user = loadStore(sources.user);
+	const project: LoadedStore = sources.project ? loadStore(sources.project) : { snippets: {} };
+	return {
+		snippets: { ...project.snippets, ...user.snippets },
+		user: user.snippets,
+		project: project.snippets,
+		...(user.error ? { userError: user.error } : {}),
+		...(project.error ? { projectError: project.error } : {}),
+	};
+}
+
 function listSnippets(snippets: SnippetMap): string {
 	const names = Object.keys(snippets).sort();
 	if (names.length === 0) {
@@ -212,20 +238,21 @@ function saveOrNotify(file: string, snippets: SnippetMap, notify: Notify): boole
 	return true;
 }
 
-/** Run `/snippets` against `file`, reporting through `notify`. */
-export function runManagement(args: string, file: string, notify: Notify): void {
-	const loaded = loadStore(file);
+/** Run `/snippets` against the user store, reporting through `notify`. */
+export function runManagement(args: string, sources: SnippetSources, notify: Notify): void {
+	const loaded = loadSources(sources);
 	const parsed = args.match(/^\s*(\S+)?(?:\s+([\s\S]*))?$/);
 	const action = (parsed?.[1] ?? "list").toLowerCase();
 	const rest = (parsed?.[2] ?? "").trim();
 
-	if (loaded.error) {
+	if (loaded.userError) {
 		if (action === "set" || action === "rm" || action === "delete") {
-			notify(`Cannot modify snippets: ${loaded.error}`, "error");
+			notify(`Cannot modify snippets: ${loaded.userError}`, "error");
 			return;
 		}
-		notify(loaded.error, "warning");
+		notify(loaded.userError, "warning");
 	}
+	if (loaded.projectError) notify(`Project snippets: ${loaded.projectError}`, "warning");
 	const snippets = loaded.snippets;
 
 	switch (action) {
@@ -245,26 +272,34 @@ export function runManagement(args: string, file: string, notify: Notify): void 
 				raw.length >= 2 && (quote === "'" || quote === '"') && raw.endsWith(quote)
 					? unescapeQuoted(raw.slice(1, -1))
 					: raw;
-			snippets[name] = value;
-			if (!saveOrNotify(file, snippets, notify)) return;
+			loaded.user[name] = value;
+			if (!saveOrNotify(sources.user, loaded.user, notify)) return;
 			notify(`Saved /${name}`, "info");
 			return;
 		}
 		case "rm":
 		case "delete": {
 			const name = rest.split(/\s/, 1)[0] ?? "";
-			if (!NAME_PATTERN.test(name) || !Object.hasOwn(snippets, name)) {
+			if (!NAME_PATTERN.test(name)) {
 				notify(`Unknown snippet: ${name ? `/${name}` : "(missing name)"}`, "warning");
 				return;
 			}
-			delete snippets[name];
-			if (!saveOrNotify(file, snippets, notify)) return;
-			notify(`Deleted /${name}`, "info");
+			if (Object.hasOwn(loaded.user, name)) {
+				delete loaded.user[name];
+				if (!saveOrNotify(sources.user, loaded.user, notify)) return;
+				notify(`Deleted /${name}`, "info");
+				return;
+			}
+			if (Object.hasOwn(loaded.project, name)) {
+				notify(`Cannot remove /${name}: defined in ${sources.project ?? "project snippets"}`, "warning");
+				return;
+			}
+			notify(`Unknown snippet: /${name}`, "warning");
 			return;
 		}
 		case "clear": {
-			if (!saveOrNotify(file, {}, notify)) return;
-			notify("Deleted all snippets", "info");
+			if (!saveOrNotify(sources.user, {}, notify)) return;
+			notify("Deleted all user snippets", "info");
 			return;
 		}
 		default: {
@@ -289,6 +324,7 @@ export interface PreparedSubmission {
 	guarded: string[];
 	empty: boolean;
 	loadError?: string;
+	projectError?: string;
 }
 
 export type PrepareResult = { ok: true; prepared: PreparedSubmission } | { ok: false; error: string };
@@ -299,7 +335,11 @@ export interface PrepareOptions {
 }
 
 /** Strip and persist definitions, then expand snippets in one pass. */
-export function prepareSubmission(raw: string, file: string, options: PrepareOptions = {}): PrepareResult {
+export function prepareSubmission(
+	raw: string,
+	sources: SnippetSources,
+	options: PrepareOptions = {},
+): PrepareResult {
 	if (!raw.includes("/")) {
 		return {
 			ok: true,
@@ -307,20 +347,23 @@ export function prepareSubmission(raw: string, file: string, options: PrepareOpt
 		};
 	}
 
-	const loaded = loadStore(file);
+	const loaded = loadSources(sources);
 	const snippets = loaded.snippets;
 	const { text, definitions } = stripDefinitions(raw);
 	const saved: string[] = [];
 
-	if (definitions.length > 0 && loaded.error) {
-		return { ok: false, error: loaded.error };
+	if (definitions.length > 0 && loaded.userError) {
+		return { ok: false, error: loaded.userError };
 	}
 
 	if (definitions.length > 0) {
-		for (const [name, value] of definitions) snippets[name] = value;
-		const error = saveStoreError(file, snippets);
+		for (const [name, value] of definitions) loaded.user[name] = value;
+		const error = saveStoreError(sources.user, loaded.user);
 		if (error) return { ok: false, error };
-		for (const [name] of definitions) saved.push(name);
+		for (const [name, value] of definitions) {
+			snippets[name] = value;
+			saved.push(name);
+		}
 	}
 
 	const source = definitions.length > 0 ? tidyAfterDefinitions(text) : text;
@@ -336,7 +379,8 @@ export function prepareSubmission(raw: string, file: string, options: PrepareOpt
 			saved,
 			guarded,
 			empty: expanded.trim() === "",
-			...(loaded.error ? { loadError: loaded.error } : {}),
+			...(loaded.userError ? { loadError: loaded.userError } : {}),
+			...(loaded.projectError ? { projectError: loaded.projectError } : {}),
 		},
 	};
 }

@@ -3,16 +3,29 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
+import * as path from "node:path";
 import {
 	completeSnippet,
-	loadStore,
+	loadSources,
 	mergeCompletions,
 	prepareSubmission,
 	resolveSnippetsFile,
 	runManagement,
+	type SnippetSources,
 } from "./core.ts";
 
-function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<object>): void {
+function sourcesFor(ctx: ExtensionContext): SnippetSources {
+	return {
+		user: resolveSnippetsFile(getAgentDir()),
+		project: ctx.isProjectTrusted() ? path.join(ctx.cwd, ".omp", "snippets.json") : undefined,
+	};
+}
+
+function installAutocomplete(
+	ctx: ExtensionContext,
+	sources: SnippetSources,
+	seen: WeakSet<object>,
+): void {
 	if (seen.has(ctx.ui)) return;
 	seen.add(ctx.ui);
 
@@ -21,7 +34,7 @@ function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<
 			const suggestions = await current.getSuggestions(lines, line, col, signal, onPartial);
 			return mergeCompletions(
 				suggestions,
-				completeSnippet(lines, line, col, loadStore(file).snippets),
+				completeSnippet(lines, line, col, loadSources(sources).snippets),
 			);
 		},
 		applyCompletion(lines, line, col, item, prefix) {
@@ -37,9 +50,7 @@ function registerManagement(pi: ExtensionAPI): void {
 	pi.registerCommand("snippets", {
 		description: "List, define, or delete inline prompt snippets",
 		handler: async (args, ctx) => {
-			runManagement(args, resolveSnippetsFile(getAgentDir()), (message, level) =>
-				ctx.ui.notify(message, level),
-			);
+			runManagement(args, sourcesFor(ctx), (message, level) => ctx.ui.notify(message, level));
 		},
 	});
 }
@@ -47,20 +58,26 @@ function registerManagement(pi: ExtensionAPI): void {
 function installSubmitTransform(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
-	file: string,
+	sources: SnippetSources,
 ): (() => void) | undefined {
 	const composer = ctx.ui.composer;
 	if (!composer) return undefined;
 
 	composer.setSubmitTransform(raw => {
-		const result = prepareSubmission(raw, file);
+		const result = prepareSubmission(raw, sources);
 		if (!result.ok) {
 			ctx.ui.notify(`Cannot save snippets: ${result.error}`, "error");
 			return undefined;
 		}
 		const prepared = result.prepared;
 		if (prepared.loadError) {
-			pi.logger.warn("prompt-snippets store error", { file, error: prepared.loadError });
+			pi.logger.warn("prompt-snippets store error", { file: sources.user, error: prepared.loadError });
+		}
+		if (prepared.projectError) {
+			pi.logger.warn("prompt-snippets project store error", {
+				file: sources.project,
+				error: prepared.projectError,
+			});
 		}
 		if (prepared.saved.length > 0) {
 			ctx.ui.notify(`Saved ${prepared.saved.map(name => `/${name}`).join(", ")}`, "info");
@@ -83,9 +100,9 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 	const autocompleteContexts = new WeakSet<object>();
 	pi.on("session_start", (_event, ctx) => {
 		uninstall?.();
-		const file = resolveSnippetsFile(getAgentDir());
-		uninstall = installSubmitTransform(pi, ctx, file);
-		installAutocomplete(ctx, file, autocompleteContexts);
+		const sources = sourcesFor(ctx);
+		uninstall = installSubmitTransform(pi, ctx, sources);
+		installAutocomplete(ctx, sources, autocompleteContexts);
 	});
 	pi.on("session_shutdown", () => {
 		uninstall?.();

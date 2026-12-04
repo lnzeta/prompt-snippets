@@ -92,11 +92,13 @@ function makePiHarness() {
 	return { commands, handlers, pi };
 }
 
-function makePiContext() {
+function makePiContext(options: { cwd?: string; trusted?: boolean } = {}) {
 	const notices: Array<{ message: string; level: string }> = [];
 	const state = { editor: "draft" };
 	const autocompleteFactories: TestAutocompleteFactory[] = [];
 	const ctx = {
+		cwd: options.cwd ?? process.cwd(),
+		isProjectTrusted: () => options.trusted ?? false,
 		ui: {
 			notify(message: string, level: string) {
 				notices.push({ message, level });
@@ -108,7 +110,7 @@ function makePiContext() {
 				autocompleteFactories.push(factory);
 			},
 		},
-	} as unknown as PiCommandContext; // mock exposes only the UI hooks this adapter uses
+	} as unknown as PiCommandContext; // mock exposes only the hooks this adapter uses
 	return { ctx, notices, state, autocompleteFactories };
 }
 
@@ -156,6 +158,44 @@ describe("pi adapter", () => {
 		const { ctx } = makePiContext();
 		expect(handlers.input!({ type: "input", source: "extension", text: "/rev" }, ctx)).toEqual({
 			action: "continue",
+		});
+	});
+
+	test("reads trusted project snippets and ignores untrusted ones", () => {
+		const user = makeStoreFile();
+		saveStore(user, { tone: "user" });
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-project-"));
+		tempDirs.push(cwd);
+		saveStore(path.join(cwd, ".pi", "snippets.json"), { tone: "project", extra: "E" });
+		const { handlers } = makePiHarness();
+
+		const trusted = makePiContext({ cwd, trusted: true });
+		expect(
+			handlers.input!({ type: "input", source: "interactive", text: "/tone /extra" }, trusted.ctx),
+		).toEqual({ action: "transform", text: "user E" });
+
+		const untrusted = makePiContext({ cwd, trusted: false });
+		expect(
+			handlers.input!({ type: "input", source: "interactive", text: "/extra" }, untrusted.ctx),
+		).toEqual({ action: "continue" });
+	});
+
+	test("reports project store errors", () => {
+		makeStoreFile();
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-project-"));
+		tempDirs.push(cwd);
+		const project = path.join(cwd, ".pi", "snippets.json");
+		fs.mkdirSync(path.dirname(project), { recursive: true });
+		fs.writeFileSync(project, "{");
+		const { handlers } = makePiHarness();
+		const { ctx, notices } = makePiContext({ cwd, trusted: true });
+
+		expect(handlers.input!({ type: "input", source: "interactive", text: "Use /tone" }, ctx)).toEqual({
+			action: "continue",
+		});
+		expect(notices).toContainEqual({
+			message: expect.stringContaining("Project snippets error:"),
+			level: "warning",
 		});
 	});
 
@@ -308,7 +348,10 @@ function makeOmpHarness() {
 	return { commands, handlers, warnings, pi };
 }
 
-function makeOmpContext(withComposer = true) {
+function makeOmpContext(
+	withComposer = true,
+	options: { cwd?: string; trusted?: boolean } = {},
+) {
 	const notices: Array<{ message: string; level: string }> = [];
 	const state: { editor: string; transform?: (raw: string) => string | undefined } = { editor: "draft" };
 	const autocompleteFactories: TestAutocompleteFactory[] = [];
@@ -335,7 +378,12 @@ function makeOmpContext(withComposer = true) {
 			},
 		};
 	}
-	return { ctx: { ui } as unknown as OmpContext, notices, state, autocompleteFactories }; // mock exposes only the UI hooks
+	const ctx = {
+		cwd: options.cwd ?? process.cwd(),
+		isProjectTrusted: () => options.trusted ?? false,
+		ui,
+	} as unknown as OmpContext; // mock exposes only the UI hooks
+	return { ctx, notices, state, autocompleteFactories };
 }
 
 describe("omp adapter", () => {
@@ -390,6 +438,39 @@ describe("omp adapter", () => {
 
 		expect(state.transform!("Use /tone")).toBe("Use /tone");
 		expect(warnings).toHaveLength(1);
+	});
+
+	test("reads trusted project snippets and ignores untrusted ones", () => {
+		const user = makeStoreFile();
+		saveStore(user, { tone: "user" });
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-project-"));
+		tempDirs.push(cwd);
+		saveStore(path.join(cwd, ".omp", "snippets.json"), { tone: "project", extra: "E" });
+		const { handlers } = makeOmpHarness();
+
+		const trusted = makeOmpContext(true, { cwd, trusted: true });
+		handlers.session_start!({}, trusted.ctx);
+		expect(trusted.state.transform!("/tone /extra")).toBe("user E");
+
+		const untrusted = makeOmpContext(true, { cwd, trusted: false });
+		handlers.session_start!({}, untrusted.ctx);
+		expect(untrusted.state.transform!("/extra")).toBe("/extra");
+	});
+
+	test("logs project store errors", () => {
+		const user = makeStoreFile();
+		saveStore(user, { tone: "T" });
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-project-"));
+		tempDirs.push(cwd);
+		const project = path.join(cwd, ".omp", "snippets.json");
+		fs.mkdirSync(path.dirname(project), { recursive: true });
+		fs.writeFileSync(project, "{");
+		const { handlers, warnings } = makeOmpHarness();
+		const { ctx, state } = makeOmpContext(true, { cwd, trusted: true });
+		handlers.session_start!({}, ctx);
+
+		expect(state.transform!("Use /tone")).toBe("Use T");
+		expect(warnings.some(args => args[0] === "prompt-snippets project store error")).toBe(true);
 	});
 
 	test("cancels when the store cannot be written", () => {
