@@ -122,7 +122,8 @@ describe("pi adapter", () => {
 		const { ctx, notices } = makePiContext();
 
 		expect(handlers.input!({ type: "input", source: "interactive", text: "/rev src/a.ts" }, ctx)).toEqual({
-			action: "continue",
+			action: "transform",
+			text: " /rev src/a.ts",
 		});
 		expect(notices).toContainEqual({
 			message: 'Left /rev unexpanded: a leading "/" would be treated as a command',

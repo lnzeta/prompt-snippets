@@ -44,7 +44,11 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 			ctx.ui.setEditorText("");
 			return { action: "handled" };
 		}
-		if (prepared.text === event.text) return { action: "continue" };
-		return { action: "transform", text: prepared.text };
+		const text =
+			prepared.guarded.length > 0 && prepared.text.startsWith("/")
+				? ` ${prepared.text}`
+				: prepared.text;
+		if (text === event.text) return { action: "continue" };
+		return { action: "transform", text };
 	});
 }
