@@ -188,10 +188,24 @@ describe("prepareSubmission", () => {
 	test("cancels when the store cannot be written", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-snippets-"));
 		tempDirs.push(dir);
-		const blocked = path.join(dir, "blocked");
-		fs.writeFileSync(blocked, "x");
-		const result = prepareSubmission("/tone='x'", path.join(blocked, "snippets.json"));
+		const file = path.join(dir, "snippets.json");
+		fs.writeFileSync(file, "{}");
+		fs.chmodSync(dir, 0o500);
+		try {
+			const result = prepareSubmission("/tone='x'", file);
+			expect(result.ok).toBe(false);
+		} finally {
+			fs.chmodSync(dir, 0o700);
+		}
+	});
+
+	test("refuses definitions when the store is unreadable", () => {
+		const file = makeTempFile();
+		fs.writeFileSync(file, "{ broken");
+		const result = prepareSubmission("/new=value", file);
 		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error).toContain("cannot parse");
+		expect(fs.readFileSync(file, "utf8")).toBe("{ broken");
 	});
 });
 
@@ -266,5 +280,30 @@ describe("runManagement", () => {
 		expect(messages.some(entry => entry.level === "error")).toBe(true);
 		runManagement("clear", file, notify);
 		expect(messages.filter(entry => entry.level === "error")).toHaveLength(2);
+	});
+
+	test("refuses mutations but allows clear on an unreadable store", () => {
+		const file = makeTempFile();
+		fs.writeFileSync(file, "{ broken");
+		const messages: Array<{ message: string; level: string }> = [];
+		const notify = (message: string, level: string) => messages.push({ message, level });
+
+		runManagement("set tone calm", file, notify);
+		expect(messages.pop()).toEqual({
+			message: expect.stringContaining("Cannot modify snippets:"),
+			level: "error",
+		});
+		runManagement("rm tone", file, notify);
+		expect(messages.pop()).toEqual({
+			message: expect.stringContaining("Cannot modify snippets:"),
+			level: "error",
+		});
+		expect(fs.readFileSync(file, "utf8")).toBe("{ broken");
+
+		runManagement("list", file, notify);
+		expect(messages.pop()?.message).toContain("No snippets");
+		runManagement("clear", file, notify);
+		expect(messages.pop()).toEqual({ message: "Deleted all snippets", level: "info" });
+		expect(loadStore(file).snippets).toEqual({});
 	});
 });

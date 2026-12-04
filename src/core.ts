@@ -140,25 +140,39 @@ function listSnippets(snippets: SnippetMap): string {
 export type NotifyLevel = "info" | "warning" | "error";
 export type Notify = (message: string, level: NotifyLevel) => void;
 
-function saveOrNotify(file: string, snippets: SnippetMap, notify: Notify): boolean {
+function saveStoreError(file: string, snippets: SnippetMap): string | undefined {
 	try {
 		saveStore(file, snippets);
-		return true;
+		return undefined;
 	} catch (error) {
-		notify(`Cannot save snippets: ${String(error)}`, "error");
+		return String(error);
+	}
+}
+
+function saveOrNotify(file: string, snippets: SnippetMap, notify: Notify): boolean {
+	const error = saveStoreError(file, snippets);
+	if (error) {
+		notify(`Cannot save snippets: ${error}`, "error");
 		return false;
 	}
+	return true;
 }
 
 /** Run `/snippets` against `file`, reporting through `notify`. */
 export function runManagement(args: string, file: string, notify: Notify): void {
 	const loaded = loadStore(file);
-	if (loaded.error) notify(loaded.error, "warning");
-	const snippets = loaded.snippets;
-
 	const parsed = args.match(/^\s*(\S+)?(?:\s+([\s\S]*))?$/);
 	const action = (parsed?.[1] ?? "list").toLowerCase();
 	const rest = (parsed?.[2] ?? "").trim();
+
+	if (loaded.error) {
+		if (action === "set" || action === "rm" || action === "delete") {
+			notify(`Cannot modify snippets: ${loaded.error}`, "error");
+			return;
+		}
+		notify(loaded.error, "warning");
+	}
+	const snippets = loaded.snippets;
 
 	switch (action) {
 		case "list": {
@@ -237,13 +251,14 @@ export function prepareSubmission(raw: string, file: string, options: PrepareOpt
 	const { text, definitions } = stripDefinitions(raw);
 	const saved: string[] = [];
 
+	if (definitions.length > 0 && loaded.error) {
+		return { ok: false, error: loaded.error };
+	}
+
 	if (definitions.length > 0) {
 		for (const [name, value] of definitions) snippets[name] = value;
-		try {
-			saveStore(file, snippets);
-		} catch (error) {
-			return { ok: false, error: String(error) };
-		}
+		const error = saveStoreError(file, snippets);
+		if (error) return { ok: false, error };
 		for (const [name] of definitions) saved.push(name);
 	}
 
