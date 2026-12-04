@@ -77,9 +77,11 @@ Project snippets are read-only from `/snippets`; definitions and `/snippets set`
 ```bash
 bun install
 bun run check
+bun run lint
+bun run format
 ```
 
-`bun run check` typechecks and runs the tests with Bun's native coverage threshold: 99% lines and functions per file, configured in `bunfig.toml` under `[test] coverageThreshold`.
+`bun run check` typechecks, lints with Biome, and runs the tests with Bun's native coverage threshold: 99% lines and functions per file, configured in `bunfig.toml` under `[test] coverageThreshold`.
 
 ## License
 

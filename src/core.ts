@@ -93,12 +93,12 @@ export function completeSnippet(
 	if (!match) return undefined;
 	const partial = match[1];
 	const names = Object.keys(snippets)
-		.filter(name => NAME_PATTERN.test(name) && name.startsWith(partial))
+		.filter((name) => NAME_PATTERN.test(name) && name.startsWith(partial))
 		.sort();
 	if (names.length === 0) return undefined;
 	return {
 		prefix: `/${partial}`,
-		items: names.map(name => {
+		items: names.map((name) => {
 			const value = snippets[name].replace(/\s+/g, " ").trim();
 			return {
 				value: `/${name}`,
@@ -117,10 +117,10 @@ export function mergeCompletions(
 	if (!snippets) return current;
 	if (!current) return snippets;
 	if (current.prefix !== snippets.prefix) return current;
-	const snippetValues = new Set(snippets.items.map(item => item.value));
+	const snippetValues = new Set(snippets.items.map((item) => item.value));
 	return {
 		prefix: current.prefix,
-		items: [...snippets.items, ...current.items.filter(item => !snippetValues.has(item.value))],
+		items: [...snippets.items, ...current.items.filter((item) => !snippetValues.has(item.value))],
 	};
 }
 
@@ -210,7 +210,7 @@ function listSnippets(snippets: SnippetMap): string {
 		return "No snippets. Define one inline: /name='text with spaces'";
 	}
 	return names
-		.map(name => {
+		.map((name) => {
 			const value = snippets[name].replace(/\s+/g, " ").trim();
 			return `/${name} = ${value.length > 60 ? `${value.slice(0, 60)}...` : value}`;
 		})
@@ -335,11 +335,7 @@ export interface PrepareOptions {
 }
 
 /** Strip and persist definitions, then expand snippets in one pass. */
-export function prepareSubmission(
-	raw: string,
-	sources: SnippetSources,
-	options: PrepareOptions = {},
-): PrepareResult {
+export function prepareSubmission(raw: string, sources: SnippetSources, options: PrepareOptions = {}): PrepareResult {
 	if (!raw.includes("/")) {
 		return {
 			ok: true,
@@ -369,7 +365,7 @@ export function prepareSubmission(
 	const source = definitions.length > 0 ? tidyAfterDefinitions(text) : text;
 	const guarded: string[] = [];
 	const expanded = expandSnippets(source, snippets, {
-		onLeadingSlash: options.guardLeadingSlash ? name => guarded.push(name) : undefined,
+		onLeadingSlash: options.guardLeadingSlash ? (name) => guarded.push(name) : undefined,
 	});
 
 	return {

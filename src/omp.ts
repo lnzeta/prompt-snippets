@@ -1,9 +1,10 @@
 /**
  * omp adapter: composer submit transform, session lifecycle, and `/snippets`.
  */
+
+import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
-import * as path from "node:path";
 import {
 	completeSnippet,
 	loadSources,
@@ -21,21 +22,14 @@ function sourcesFor(ctx: ExtensionContext): SnippetSources {
 	};
 }
 
-function installAutocomplete(
-	ctx: ExtensionContext,
-	sources: SnippetSources,
-	seen: WeakSet<object>,
-): void {
+function installAutocomplete(ctx: ExtensionContext, sources: SnippetSources, seen: WeakSet<object>): void {
 	if (seen.has(ctx.ui)) return;
 	seen.add(ctx.ui);
 
-	ctx.ui.addAutocompleteProvider(current => ({
+	ctx.ui.addAutocompleteProvider((current) => ({
 		async getSuggestions(lines, line, col, signal, onPartial) {
 			const suggestions = await current.getSuggestions(lines, line, col, signal, onPartial);
-			return mergeCompletions(
-				suggestions,
-				completeSnippet(lines, line, col, loadSources(sources).snippets),
-			);
+			return mergeCompletions(suggestions, completeSnippet(lines, line, col, loadSources(sources).snippets));
 		},
 		applyCompletion(lines, line, col, item, prefix) {
 			return current.applyCompletion(lines, line, col, item, prefix);
@@ -63,7 +57,7 @@ function installSubmitTransform(
 	const composer = ctx.ui.composer;
 	if (!composer) return undefined;
 
-	composer.setSubmitTransform(raw => {
+	composer.setSubmitTransform((raw) => {
 		const result = prepareSubmission(raw, sources);
 		if (!result.ok) {
 			ctx.ui.notify(`Cannot save snippets: ${result.error}`, "error");
@@ -80,7 +74,7 @@ function installSubmitTransform(
 			});
 		}
 		if (prepared.saved.length > 0) {
-			ctx.ui.notify(`Saved ${prepared.saved.map(name => `/${name}`).join(", ")}`, "info");
+			ctx.ui.notify(`Saved ${prepared.saved.map((name) => `/${name}`).join(", ")}`, "info");
 		}
 		if (prepared.empty) {
 			// Definitions-only submission: keep the definitions, leave no draft behind.

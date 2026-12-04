@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ExtensionAPI as OmpAPI, ExtensionContext as OmpContext } from "@oh-my-pi/pi-coding-agent";
-import type {
-	ExtensionAPI as PiAPI,
-	ExtensionCommandContext as PiCommandContext,
-	InputEvent,
-	InputEventResult,
-} from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type {
+	InputEvent,
+	InputEventResult,
+	ExtensionAPI as PiAPI,
+	ExtensionCommandContext as PiCommandContext,
+} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI as OmpAPI, ExtensionContext as OmpContext } from "@oh-my-pi/pi-coding-agent";
 import { loadStore, saveStore } from "../src/core.ts";
 import ompAdapter from "../src/omp.ts";
 import piAdapter from "../src/pi.ts";
@@ -135,9 +135,9 @@ describe("pi adapter", () => {
 		const { handlers } = makePiHarness();
 		const { ctx, state } = makePiContext();
 
-		expect(
-			handlers.input!({ type: "input", source: "interactive", text: "/only='saved'" }, ctx),
-		).toEqual({ action: "handled" });
+		expect(handlers.input!({ type: "input", source: "interactive", text: "/only='saved'" }, ctx)).toEqual({
+			action: "handled",
+		});
 		expect(state.editor).toBe("");
 		expect(loadStore(file).snippets).toEqual({ only: "saved" });
 
@@ -170,14 +170,15 @@ describe("pi adapter", () => {
 		const { handlers } = makePiHarness();
 
 		const trusted = makePiContext({ cwd, trusted: true });
-		expect(
-			handlers.input!({ type: "input", source: "interactive", text: "/tone /extra" }, trusted.ctx),
-		).toEqual({ action: "transform", text: "user E" });
+		expect(handlers.input!({ type: "input", source: "interactive", text: "/tone /extra" }, trusted.ctx)).toEqual({
+			action: "transform",
+			text: "user E",
+		});
 
 		const untrusted = makePiContext({ cwd, trusted: false });
-		expect(
-			handlers.input!({ type: "input", source: "interactive", text: "/extra" }, untrusted.ctx),
-		).toEqual({ action: "continue" });
+		expect(handlers.input!({ type: "input", source: "interactive", text: "/extra" }, untrusted.ctx)).toEqual({
+			action: "continue",
+		});
 	});
 
 	test("reports project store errors", () => {
@@ -224,7 +225,7 @@ describe("pi adapter", () => {
 		expect(handlers.input!({ type: "input", source: "interactive", text: "Use /tone" }, ctx)).toEqual({
 			action: "continue",
 		});
-		expect(notices.some(entry => entry.message.startsWith("Snippet store error:"))).toBe(true);
+		expect(notices.some((entry) => entry.message.startsWith("Snippet store error:"))).toBe(true);
 	});
 
 	test("cancels when the store cannot be written", () => {
@@ -235,7 +236,7 @@ describe("pi adapter", () => {
 		expect(handlers.input!({ type: "input", source: "interactive", text: "/x='y'" }, ctx)).toEqual({
 			action: "handled",
 		});
-		expect(notices.some(entry => entry.level === "error")).toBe(true);
+		expect(notices.some((entry) => entry.level === "error")).toBe(true);
 	});
 
 	test("registers the management command", async () => {
@@ -348,10 +349,7 @@ function makeOmpHarness() {
 	return { commands, handlers, warnings, pi };
 }
 
-function makeOmpContext(
-	withComposer = true,
-	options: { cwd?: string; trusted?: boolean } = {},
-) {
+function makeOmpContext(withComposer = true, options: { cwd?: string; trusted?: boolean } = {}) {
 	const notices: Array<{ message: string; level: string }> = [];
 	const state: { editor: string; transform?: (raw: string) => string | undefined } = { editor: "draft" };
 	const autocompleteFactories: TestAutocompleteFactory[] = [];
@@ -470,7 +468,7 @@ describe("omp adapter", () => {
 		handlers.session_start!({}, ctx);
 
 		expect(state.transform!("Use /tone")).toBe("Use T");
-		expect(warnings.some(args => args[0] === "prompt-snippets project store error")).toBe(true);
+		expect(warnings.some((args) => args[0] === "prompt-snippets project store error")).toBe(true);
 	});
 
 	test("cancels when the store cannot be written", () => {
@@ -480,7 +478,7 @@ describe("omp adapter", () => {
 		handlers.session_start!({}, ctx);
 
 		expect(state.transform!("/x='y'")).toBeUndefined();
-		expect(notices.some(entry => entry.level === "error")).toBe(true);
+		expect(notices.some((entry) => entry.level === "error")).toBe(true);
 	});
 
 	test("reinstalls on a new session", () => {

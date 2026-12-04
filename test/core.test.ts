@@ -90,9 +90,9 @@ describe("expandSnippets", () => {
 
 	test("guards a leading snippet whose value starts with a slash", () => {
 		const guarded: string[] = [];
-		expect(
-			expandSnippets("/rev src/a.ts", { rev: "/review" }, { onLeadingSlash: name => guarded.push(name) }),
-		).toBe("/rev src/a.ts");
+		expect(expandSnippets("/rev src/a.ts", { rev: "/review" }, { onLeadingSlash: (name) => guarded.push(name) })).toBe(
+			"/rev src/a.ts",
+		);
 		expect(guarded).toEqual(["rev"]);
 		expect(expandSnippets("Use /rev", { rev: "/review" })).toBe("Use /review");
 		expect(expandSnippets("/rev", { rev: "Review" })).toBe("Review");
@@ -433,9 +433,9 @@ describe("runManagement", () => {
 		const notify = (message: string, level: string) => messages.push({ message, level });
 
 		runManagement("set tone calm", { user: file }, notify);
-		expect(messages.some(entry => entry.level === "error")).toBe(true);
+		expect(messages.some((entry) => entry.level === "error")).toBe(true);
 		runManagement("clear", { user: file }, notify);
-		expect(messages.filter(entry => entry.level === "error")).toHaveLength(2);
+		expect(messages.filter((entry) => entry.level === "error")).toHaveLength(2);
 	});
 
 	test("refuses mutations but allows clear on an unreadable store", () => {
