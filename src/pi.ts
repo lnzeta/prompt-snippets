@@ -1,18 +1,51 @@
 /**
  * pi adapter: `input` transform and `/snippets`.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { prepareSubmission, resolveSnippetsFile, runManagement } from "./core.ts";
+import {
+	completeSnippet,
+	loadStore,
+	mergeCompletions,
+	prepareSubmission,
+	resolveSnippetsFile,
+	runManagement,
+} from "./core.ts";
+
+function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<object>): void {
+	if (seen.has(ctx.ui)) return;
+	seen.add(ctx.ui);
+
+	ctx.ui.addAutocompleteProvider(current => ({
+		async getSuggestions(lines, line, col, options) {
+			const suggestions = await current.getSuggestions(lines, line, col, options);
+			return mergeCompletions(
+				suggestions,
+				completeSnippet(lines, line, col, loadStore(file).snippets),
+			);
+		},
+		applyCompletion(lines, line, col, item, prefix) {
+			return current.applyCompletion(lines, line, col, item, prefix);
+		},
+		shouldTriggerFileCompletion(lines, line, col) {
+			return current.shouldTriggerFileCompletion?.(lines, line, col) ?? true;
+		},
+	}));
+}
 
 export default function promptSnippets(pi: ExtensionAPI): void {
 	const file = resolveSnippetsFile(getAgentDir());
+	const autocompleteContexts = new WeakSet<object>();
 
 	pi.registerCommand("snippets", {
 		description: "List, define, or delete inline prompt snippets",
 		handler: async (args, ctx) => {
 			runManagement(args, file, (message, level) => ctx.ui.notify(message, level));
 		},
+	});
+
+	pi.on("session_start", (_event, ctx) => {
+		installAutocomplete(ctx, file, autocompleteContexts);
 	});
 
 	pi.on("input", (event, ctx) => {

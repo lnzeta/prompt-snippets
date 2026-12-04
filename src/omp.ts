@@ -3,7 +3,35 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
-import { prepareSubmission, resolveSnippetsFile, runManagement } from "./core.ts";
+import {
+	completeSnippet,
+	loadStore,
+	mergeCompletions,
+	prepareSubmission,
+	resolveSnippetsFile,
+	runManagement,
+} from "./core.ts";
+
+function installAutocomplete(ctx: ExtensionContext, file: string, seen: WeakSet<object>): void {
+	if (seen.has(ctx.ui)) return;
+	seen.add(ctx.ui);
+
+	ctx.ui.addAutocompleteProvider(current => ({
+		async getSuggestions(lines, line, col, signal, onPartial) {
+			const suggestions = await current.getSuggestions(lines, line, col, signal, onPartial);
+			return mergeCompletions(
+				suggestions,
+				completeSnippet(lines, line, col, loadStore(file).snippets),
+			);
+		},
+		applyCompletion(lines, line, col, item, prefix) {
+			return current.applyCompletion(lines, line, col, item, prefix);
+		},
+		shouldTriggerFileCompletion(lines, line, col) {
+			return current.shouldTriggerFileCompletion?.(lines, line, col) ?? true;
+		},
+	}));
+}
 
 function registerManagement(pi: ExtensionAPI): void {
 	pi.registerCommand("snippets", {
@@ -16,10 +44,13 @@ function registerManagement(pi: ExtensionAPI): void {
 	});
 }
 
-function installSubmitTransform(pi: ExtensionAPI, ctx: ExtensionContext): (() => void) | undefined {
+function installSubmitTransform(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	file: string,
+): (() => void) | undefined {
 	const composer = ctx.ui.composer;
 	if (!composer) return undefined;
-	const file = resolveSnippetsFile(getAgentDir());
 
 	composer.setSubmitTransform(raw => {
 		const result = prepareSubmission(raw, file);
@@ -49,9 +80,12 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 	registerManagement(pi);
 
 	let uninstall: (() => void) | undefined;
+	const autocompleteContexts = new WeakSet<object>();
 	pi.on("session_start", (_event, ctx) => {
 		uninstall?.();
-		uninstall = installSubmitTransform(pi, ctx);
+		const file = resolveSnippetsFile(getAgentDir());
+		uninstall = installSubmitTransform(pi, ctx, file);
+		installAutocomplete(ctx, file, autocompleteContexts);
 	});
 	pi.on("session_shutdown", () => {
 		uninstall?.();

@@ -70,6 +70,60 @@ export function expandSnippets(text: string, snippets: SnippetMap, options: Expa
 	});
 }
 
+export interface SnippetCompletionItem {
+	value: string;
+	label: string;
+	description?: string;
+}
+
+export interface SnippetCompletions {
+	prefix: string;
+	items: SnippetCompletionItem[];
+}
+
+/** Suggest snippet names for the `/token` before the cursor. */
+export function completeSnippet(
+	lines: string[],
+	line: number,
+	column: number,
+	snippets: SnippetMap,
+): SnippetCompletions | undefined {
+	const before = (lines[line] ?? "").slice(0, column);
+	const match = before.match(/(?:^|[ \t])\/([A-Za-z_][A-Za-z0-9_.-]*)$/);
+	if (!match) return undefined;
+	const partial = match[1];
+	const names = Object.keys(snippets)
+		.filter(name => NAME_PATTERN.test(name) && name.startsWith(partial))
+		.sort();
+	if (names.length === 0) return undefined;
+	return {
+		prefix: `/${partial}`,
+		items: names.map(name => {
+			const value = snippets[name].replace(/\s+/g, " ").trim();
+			return {
+				value: `/${name}`,
+				label: `/${name}`,
+				description: value.length > 60 ? `${value.slice(0, 60)}...` : value,
+			};
+		}),
+	};
+}
+
+/** Merge snippet completions into the host's suggestions without duplicate values. */
+export function mergeCompletions(
+	current: SnippetCompletions | null,
+	snippets: SnippetCompletions | undefined,
+): SnippetCompletions | null {
+	if (!snippets) return current;
+	if (!current) return snippets;
+	if (current.prefix !== snippets.prefix) return current;
+	const snippetValues = new Set(snippets.items.map(item => item.value));
+	return {
+		prefix: current.prefix,
+		items: [...snippets.items, ...current.items.filter(item => !snippetValues.has(item.value))],
+	};
+}
+
 /** Collapse whitespace left behind by removed definition tokens. */
 export function tidyAfterDefinitions(text: string): string {
 	return text

@@ -3,8 +3,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+	completeSnippet,
 	expandSnippets,
 	loadStore,
+	mergeCompletions,
 	prepareSubmission,
 	resolveSnippetsFile,
 	runManagement,
@@ -87,6 +89,76 @@ describe("expandSnippets", () => {
 		expect(guarded).toEqual(["rev"]);
 		expect(expandSnippets("Use /rev", { rev: "/review" })).toBe("Use /review");
 		expect(expandSnippets("/rev", { rev: "Review" })).toBe("Review");
+	});
+});
+
+describe("completeSnippet", () => {
+	test("suggests matching snippet names at a token", () => {
+		expect(completeSnippet(["Review /con"], 0, 11, { concise: "Be concise.", con: "Short." })).toEqual({
+			prefix: "/con",
+			items: [
+				{ value: "/con", label: "/con", description: "Short." },
+				{ value: "/concise", label: "/concise", description: "Be concise." },
+			],
+		});
+	});
+
+	test("matches at the start of a line", () => {
+		expect(completeSnippet(["/conc"], 0, 5, { concise: "Be concise." })).toEqual({
+			prefix: "/conc",
+			items: [{ value: "/concise", label: "/concise", description: "Be concise." }],
+		});
+	});
+
+	test("ignores bare slashes, missing lines, and non-matches", () => {
+		const snippets = { concise: "Be concise." };
+		expect(completeSnippet(["/"], 0, 1, snippets)).toBeUndefined();
+		expect(completeSnippet([], 2, 0, snippets)).toBeUndefined();
+		expect(completeSnippet(["Review con"], 0, 10, snippets)).toBeUndefined();
+		expect(completeSnippet(["/zzz"], 0, 4, snippets)).toBeUndefined();
+	});
+
+	test("normalizes and truncates descriptions", () => {
+		expect(completeSnippet(["/long"], 0, 5, { long: "  a\n\nb  " })).toEqual({
+			prefix: "/long",
+			items: [{ value: "/long", label: "/long", description: "a b" }],
+		});
+		expect(completeSnippet(["/long"], 0, 5, { long: "x".repeat(70) })?.items[0].description).toBe(
+			`${"x".repeat(60)}...`,
+		);
+	});
+});
+
+describe("mergeCompletions", () => {
+	const snippets = {
+		prefix: "/con",
+		items: [
+			{ value: "/con", label: "/con" },
+			{ value: "/concise", label: "/concise" },
+		],
+	};
+	const current = {
+		prefix: "/con",
+		items: [
+			{ value: "/concise", label: "command" },
+			{ value: "/config", label: "/config" },
+		],
+	};
+
+	test("adds snippets and removes duplicate host items", () => {
+		expect(mergeCompletions(current, snippets)).toEqual({
+			prefix: "/con",
+			items: [...snippets.items, { value: "/config", label: "/config" }],
+		});
+	});
+
+	test("returns whichever side exists", () => {
+		expect(mergeCompletions(null, snippets)).toEqual(snippets);
+		expect(mergeCompletions(current, undefined)).toBe(current);
+	});
+
+	test("keeps host suggestions on prefix mismatch", () => {
+		expect(mergeCompletions(current, { prefix: "/co", items: [] })).toBe(current);
 	});
 });
 

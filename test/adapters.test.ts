@@ -42,16 +42,50 @@ afterEach(() => {
 
 type PiCommandHandler = (args: string, ctx: PiCommandContext) => Promise<void>;
 type PiInputHandler = (event: InputEvent, ctx: PiCommandContext) => InputEventResult;
+type PiSessionStart = (event: unknown, ctx: PiCommandContext) => void;
+
+interface TestCompletionItem {
+	value: string;
+	label: string;
+	description?: string;
+}
+
+interface TestSuggestions {
+	prefix: string;
+	items: TestCompletionItem[];
+}
+
+interface TestAutocompleteProvider {
+	getSuggestions(
+		lines: string[],
+		line: number,
+		col: number,
+		optionsOrSignal?: unknown,
+		onPartial?: unknown,
+	): Promise<TestSuggestions | null>;
+	applyCompletion(
+		lines: string[],
+		line: number,
+		col: number,
+		item: TestCompletionItem,
+		prefix: string,
+	): { lines: string[]; cursorLine: number; cursorCol: number };
+	shouldTriggerFileCompletion?(lines: string[], line: number, col: number): boolean;
+}
+
+type TestAutocompleteFactory = (current: TestAutocompleteProvider) => TestAutocompleteProvider;
 
 function makePiHarness() {
 	const commands: Record<string, PiCommandHandler> = {};
-	const handlers: { input?: PiInputHandler } = {};
+	const handlers: { input?: PiInputHandler; session_start?: PiSessionStart } = {};
 	const pi = {
 		registerCommand(name: string, options: { handler: PiCommandHandler }) {
 			commands[name] = options.handler;
 		},
-		on(event: "input", handler: PiInputHandler) {
-			if (event === "input") handlers.input = handler;
+		on(event: string, handler: unknown) {
+			if (typeof handler !== "function") return;
+			if (event === "input") handlers.input = handler as PiInputHandler;
+			if (event === "session_start") handlers.session_start = handler as PiSessionStart;
 		},
 	} as unknown as PiAPI; // mock exposes only the hooks this adapter uses
 	piAdapter(pi);
@@ -61,6 +95,7 @@ function makePiHarness() {
 function makePiContext() {
 	const notices: Array<{ message: string; level: string }> = [];
 	const state = { editor: "draft" };
+	const autocompleteFactories: TestAutocompleteFactory[] = [];
 	const ctx = {
 		ui: {
 			notify(message: string, level: string) {
@@ -69,9 +104,12 @@ function makePiContext() {
 			setEditorText(text: string) {
 				state.editor = text;
 			},
+			addAutocompleteProvider(factory: TestAutocompleteFactory) {
+				autocompleteFactories.push(factory);
+			},
 		},
 	} as unknown as PiCommandContext; // mock exposes only the UI hooks this adapter uses
-	return { ctx, notices, state };
+	return { ctx, notices, state, autocompleteFactories };
 }
 
 describe("pi adapter", () => {
@@ -167,6 +205,80 @@ describe("pi adapter", () => {
 		await commands.snippets("set tone calm", ctx);
 		expect(loadStore(file).snippets).toEqual({ tone: "calm" });
 	});
+
+	test("adds snippet completions and delegates host autocomplete", async () => {
+		const file = makeStoreFile();
+		saveStore(file, { concise: "Be concise.", con: "Short." });
+		const { handlers } = makePiHarness();
+		const { ctx, autocompleteFactories } = makePiContext();
+		handlers.session_start!({}, ctx);
+		handlers.session_start!({}, ctx);
+		expect(autocompleteFactories).toHaveLength(1);
+
+		const current: TestAutocompleteProvider = {
+			async getSuggestions() {
+				return {
+					prefix: "/con",
+					items: [
+						{ value: "/concise", label: "command" },
+						{ value: "/config", label: "/config" },
+					],
+				};
+			},
+			applyCompletion() {
+				return { lines: ["applied"], cursorLine: 0, cursorCol: 7 };
+			},
+			shouldTriggerFileCompletion() {
+				return false;
+			},
+		};
+		const provider = autocompleteFactories[0](current);
+		expect(await provider.getSuggestions(["/con"], 0, 4)).toEqual({
+			prefix: "/con",
+			items: [
+				{ value: "/con", label: "/con", description: "Short." },
+				{ value: "/concise", label: "/concise", description: "Be concise." },
+				{ value: "/config", label: "/config" },
+			],
+		});
+		expect(provider.applyCompletion([], 0, 0, { value: "/x", label: "/x" }, "/x")).toEqual({
+			lines: ["applied"],
+			cursorLine: 0,
+			cursorCol: 7,
+		});
+		expect(provider.shouldTriggerFileCompletion!([], 0, 0)).toBe(false);
+
+		const noHost: TestAutocompleteProvider = {
+			async getSuggestions() {
+				return null;
+			},
+			applyCompletion() {
+				return { lines: [], cursorLine: 0, cursorCol: 0 };
+			},
+		};
+		const fallback = autocompleteFactories[0](noHost);
+		expect(await fallback.getSuggestions(["/con"], 0, 4)).toEqual({
+			prefix: "/con",
+			items: [
+				{ value: "/con", label: "/con", description: "Short." },
+				{ value: "/concise", label: "/concise", description: "Be concise." },
+			],
+		});
+		expect(fallback.shouldTriggerFileCompletion!([], 0, 0)).toBe(true);
+
+		const mismatch: TestAutocompleteProvider = {
+			async getSuggestions() {
+				return { prefix: "/co", items: [{ value: "/config", label: "/config" }] };
+			},
+			applyCompletion() {
+				return { lines: [], cursorLine: 0, cursorCol: 0 };
+			},
+		};
+		expect(await autocompleteFactories[0](mismatch).getSuggestions(["/con"], 0, 4)).toEqual({
+			prefix: "/co",
+			items: [{ value: "/config", label: "/config" }],
+		});
+	});
 });
 
 type OmpCommandHandler = (args: string, ctx: OmpContext) => Promise<void>;
@@ -199,9 +311,11 @@ function makeOmpHarness() {
 function makeOmpContext(withComposer = true) {
 	const notices: Array<{ message: string; level: string }> = [];
 	const state: { editor: string; transform?: (raw: string) => string | undefined } = { editor: "draft" };
+	const autocompleteFactories: TestAutocompleteFactory[] = [];
 	const ui: {
 		notify: (message: string, level: string) => void;
 		setEditorText: (text: string) => void;
+		addAutocompleteProvider: (factory: TestAutocompleteFactory) => void;
 		composer?: { setSubmitTransform: (transform: ((raw: string) => string | undefined) | undefined) => void };
 	} = {
 		notify(message: string, level: string) {
@@ -209,6 +323,9 @@ function makeOmpContext(withComposer = true) {
 		},
 		setEditorText(text: string) {
 			state.editor = text;
+		},
+		addAutocompleteProvider(factory: TestAutocompleteFactory) {
+			autocompleteFactories.push(factory);
 		},
 	};
 	if (withComposer) {
@@ -218,7 +335,7 @@ function makeOmpContext(withComposer = true) {
 			},
 		};
 	}
-	return { ctx: { ui } as unknown as OmpContext, notices, state }; // mock exposes only the UI hooks
+	return { ctx: { ui } as unknown as OmpContext, notices, state, autocompleteFactories }; // mock exposes only the UI hooks
 }
 
 describe("omp adapter", () => {
@@ -302,5 +419,79 @@ describe("omp adapter", () => {
 		const { ctx } = makeOmpContext();
 		await commands.snippets("set tone calm", ctx);
 		expect(loadStore(file).snippets).toEqual({ tone: "calm" });
+	});
+
+	test("adds snippet completions and delegates host autocomplete", async () => {
+		const file = makeStoreFile();
+		saveStore(file, { concise: "Be concise.", con: "Short." });
+		const { handlers } = makeOmpHarness();
+		const { ctx, autocompleteFactories } = makeOmpContext();
+		handlers.session_start!({}, ctx);
+		handlers.session_start!({}, ctx);
+		expect(autocompleteFactories).toHaveLength(1);
+
+		const current: TestAutocompleteProvider = {
+			async getSuggestions() {
+				return {
+					prefix: "/con",
+					items: [
+						{ value: "/concise", label: "command" },
+						{ value: "/config", label: "/config" },
+					],
+				};
+			},
+			applyCompletion() {
+				return { lines: ["applied"], cursorLine: 0, cursorCol: 7 };
+			},
+			shouldTriggerFileCompletion() {
+				return false;
+			},
+		};
+		const provider = autocompleteFactories[0](current);
+		expect(await provider.getSuggestions(["/con"], 0, 4)).toEqual({
+			prefix: "/con",
+			items: [
+				{ value: "/con", label: "/con", description: "Short." },
+				{ value: "/concise", label: "/concise", description: "Be concise." },
+				{ value: "/config", label: "/config" },
+			],
+		});
+		expect(provider.applyCompletion([], 0, 0, { value: "/x", label: "/x" }, "/x")).toEqual({
+			lines: ["applied"],
+			cursorLine: 0,
+			cursorCol: 7,
+		});
+		expect(provider.shouldTriggerFileCompletion!([], 0, 0)).toBe(false);
+
+		const noHost: TestAutocompleteProvider = {
+			async getSuggestions() {
+				return null;
+			},
+			applyCompletion() {
+				return { lines: [], cursorLine: 0, cursorCol: 0 };
+			},
+		};
+		const fallback = autocompleteFactories[0](noHost);
+		expect(await fallback.getSuggestions(["/con"], 0, 4)).toEqual({
+			prefix: "/con",
+			items: [
+				{ value: "/con", label: "/con", description: "Short." },
+				{ value: "/concise", label: "/concise", description: "Be concise." },
+			],
+		});
+		expect(fallback.shouldTriggerFileCompletion!([], 0, 0)).toBe(true);
+
+		const mismatch: TestAutocompleteProvider = {
+			async getSuggestions() {
+				return { prefix: "/co", items: [{ value: "/config", label: "/config" }] };
+			},
+			applyCompletion() {
+				return { lines: [], cursorLine: 0, cursorCol: 0 };
+			},
+		};
+		expect(await autocompleteFactories[0](mismatch).getSuggestions(["/con"], 0, 4)).toEqual({
+			prefix: "/co",
+			items: [{ value: "/config", label: "/config" }],
+		});
 	});
 });
