@@ -1,0 +1,27 @@
+{
+	"name": "prompt-snippets",
+	"version": "0.1.0",
+	"description": "Inline prompt snippets with runtime definitions for omp",
+	"type": "module",
+	"license": "GPL-3.0-only",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/lnzeta/prompt-snippets.git"
+	},
+	"files": [
+		"src"
+	],
+	"keywords": [
+		"omp-plugin",
+		"omp",
+		"prompt",
+		"snippets"
+	],
+	"omp": {
+		"name": "Prompt Snippets",
+		"description": "Expand snippets anywhere in a prompt and define them inline",
+		"extensions": [
+			"./src/index.ts"
+		]
+	}
+}
