@@ -4,6 +4,7 @@
 	"description": "Inline prompt snippets with runtime definitions for omp and pi",
 	"type": "module",
 	"license": "GPL-3.0-only",
+	"packageManager": "bun@1.4.5",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/lnzeta/prompt-snippets.git"
@@ -35,6 +36,18 @@
 		"extensions": [
 			"./src/pi.ts"
 		]
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"@oh-my-pi/pi-coding-agent": "*"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-coding-agent": {
+			"optional": true
+		},
+		"@oh-my-pi/pi-coding-agent": {
+			"optional": true
+		}
 	},
 	"devDependencies": {
 		"@earendil-works/pi-coding-agent": "1.8.0",
