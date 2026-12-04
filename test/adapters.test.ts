@@ -104,6 +104,12 @@ describe("pi adapter", () => {
 		expect(handlers.input!({ type: "input", source: "interactive", text: "   " }, ctx)).toEqual({
 			action: "handled",
 		});
+
+		state.editor = "keep me";
+		expect(handlers.input!({ type: "input", source: "rpc", text: "/rpc='value'" }, ctx)).toEqual({
+			action: "handled",
+		});
+		expect(state.editor).toBe("keep me");
 	});
 
 	test("leaves extension messages untouched", () => {

@@ -41,7 +41,7 @@ export default function promptSnippets(pi: ExtensionAPI): void {
 		}
 		if (prepared.empty) {
 			// Definitions-only submission: keep the definitions, send nothing.
-			ctx.ui.setEditorText("");
+			if (event.source === "interactive") ctx.ui.setEditorText("");
 			return { action: "handled" };
 		}
 		const text =
